@@ -317,7 +317,27 @@ says how many there were in the study area.
 | `route_sh` | `route_short_name` | Short route name (e.g. `"L1"`) |
 | `route_ln` | `route_long_name` | Long route name |
 | `route_type` | — | GTFS `route_type` of the route, a number: 3 bus, 1 metro, 0 tram, 2 rail, or an extended code (e.g. 109 suburban railway). A feed can mix modes; each edge keeps its own |
-| `geometry` | — | Edge geometry |
+| `length` | — | Length of the segment in metres: along the trips' shape where the feed has one (see [Length](#length)), otherwise in a straight line between the stops |
+| `len_src` | `length_source` | Where `length` comes from: `shape` or `straight` |
+| `geometry` | — | The piece of the trips' shape between the two stops, or a straight line where `len_src` is `straight` |
+
+### Length
+
+A feed may draw the path of its trips in `shapes.txt` (optional in GTFS). The
+two stops of a segment are placed on its trip's shape, in the order the trip
+calls at them, so a line that passes the same stop twice (a circular route)
+puts each call on the right pass; `length` is the distance along the shape
+between them. Trips that share a shape and stops are measured once. When the
+trips of an edge follow different shapes, `length` is the median of their
+segment lengths and the geometry is the most common piece.
+
+The length is measured in a straight line between the stops (`len_src` is
+`straight`) when the trip has no shape, its `shape_id` is not in
+`shapes.txt`, a stop is more than 100 m from the shape (the shape is then
+probably not the trip's path there), or both stops fall on the same point of
+the shape. `shape_dist_traveled` is not used: feeds give it in different
+units. The study area is tested on the straight segment, as for the schedule,
+so drawing edges along their shapes does not change which edges are kept.
 
 ### Whole day
 

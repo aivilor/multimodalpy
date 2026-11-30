@@ -488,10 +488,12 @@ def test_short_names_fit_the_shapefile_and_are_unique(periods):
 
 
 def test_default_columns_are_unchanged():
-    """The columns kept with the default periods (route_type since 0.7.0)."""
+    """The columns kept with the default periods (route_type since 0.7.0,
+    length and length_source since 1.0.0)."""
     expected = [
         "edge_id", "from_node", "to_node", "route_id", "route_short_name",
-        "route_long_name", "route_type", "trip_count", "travel_time_seconds_mean",
+        "route_long_name", "route_type", "length", "length_source",
+        "trip_count", "travel_time_seconds_mean",
         "travel_time_seconds_median", "travel_time_seconds_min",
         "travel_time_seconds_max",
         "travel_time_seconds_mean_peak_am", "travel_time_seconds_mean_peak_pm",
@@ -1613,3 +1615,123 @@ def test_read_gtfs_shapes(tmp_path):
 def test_read_gtfs_shapes_without_shapes_file(tmp_path, feed):
     assert _gtfs.read_gtfs_shapes(feed) == {}
     assert _gtfs.read_gtfs_shapes(_folder_feed(tmp_path / "plain")) == {}
+
+
+def _shape_feed(folder, stops, trips, shapes):
+    """A feed of one route per trip: ``stops`` {id: (lon, lat)}, ``trips``
+    [(trip_id, shape_id, [stop ids])] two minutes apart from 08:00, and
+    ``shapes`` {shape_id: [(lon, lat), ...]}."""
+    stop_times = ["trip_id,arrival_time,departure_time,stop_id,stop_sequence"]
+    for trip_id, _, calls in trips:
+        for seq, stop in enumerate(calls, start=1):
+            clock = f"08:{2 * seq:02d}:00"
+            stop_times.append(f"{trip_id},{clock},{clock},{stop},{seq}")
+    return _folder_feed(
+        folder,
+        stops=["stop_id,stop_name,stop_lat,stop_lon"]
+        + [f"{sid},{sid},{lat},{lon}" for sid, (lon, lat) in stops.items()],
+        routes=["route_id,route_short_name,route_long_name,route_type"]
+        + [f"R_{trip_id},{trip_id},Line {trip_id},3" for trip_id, _, _ in trips],
+        trips=["route_id,service_id,trip_id,shape_id"]
+        + [f"R_{trip_id},WD,{trip_id},{shape}" for trip_id, shape, _ in trips],
+        stop_times=stop_times,
+        shapes=["shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence"]
+        + [
+            f"{shape_id},{lat},{lon},{seq}"
+            for shape_id, points in shapes.items()
+            for seq, (lon, lat) in enumerate(points, start=1)
+        ],
+    )
+
+
+def _shape_edges(feed):
+    _, edges, _ = _gtfs.normalize_gtfs_feed(
+        feed, dataset_name="ds", layer_id="ds", include_schedule_table=False
+    )
+    return edges.set_index(["route_id", "from_node", "to_node"])
+
+
+def _metres(a, b):
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    points = gpd.GeoSeries([Point(a), Point(b)], crs=4326)
+    points = points.to_crs(points.estimate_utm_crs())
+    return points.iloc[0].distance(points.iloc[1])
+
+
+def test_a_line_that_passes_a_stop_twice_is_measured_in_order(tmp_path):
+    """Round a block and on: S0 is called at the start and after the loop.
+    Measured forward along the shape, the second S0 is the end of the loop,
+    not its start."""
+    corners = {
+        "S0": (-0.40, 39.45),
+        "S1": (-0.39, 39.45),
+        "S2": (-0.39, 39.46),
+        "S3": (-0.40, 39.46),
+        "S4": (-0.41, 39.45),
+    }
+    path = ["S0", "S1", "S2", "S3", "S0", "S4"]
+    feed = _shape_feed(
+        tmp_path / "loop",
+        corners,
+        [("t", "loop", path)],
+        {"loop": [corners[s] for s in path]},
+    )
+    edges = _shape_edges(feed)
+    for a, b in zip(path, path[1:], strict=False):
+        edge = edges.loc[("R_t", a, b)]
+        assert edge["length_source"] == "shape"
+        assert edge["length"] == pytest.approx(
+            _metres(corners[a], corners[b]), rel=1e-3
+        )
+
+
+def test_a_shape_far_from_the_stops_is_not_used(tmp_path):
+    """The shape runs about 220 m north of the stops: straight instead."""
+    stops = {"A": (-0.40, 39.45), "B": (-0.39, 39.45)}
+    feed = _shape_feed(
+        tmp_path / "far",
+        stops,
+        [("t", "north", ["A", "B"])],
+        {"north": [(-0.40, 39.452), (-0.395, 39.47), (-0.39, 39.452)]},
+    )
+    edge = _shape_edges(feed).loc[("R_t", "A", "B")]
+    assert edge["length_source"] == "straight"
+    assert edge["length"] == pytest.approx(_metres(stops["A"], stops["B"]), rel=1e-6)
+    assert len(edge["geometry"].coords) == 2
+
+
+def test_trips_without_a_shape_are_measured_straight(tmp_path):
+    """In a feed with shapes, a trip without one (or with an unknown one)
+    gives a straight edge; one with a bent shape is longer than straight."""
+    stops = {"A": (-0.40, 39.45), "B": (-0.39, 39.45)}
+    bend = [(-0.40, 39.45), (-0.395, 39.4505), (-0.39, 39.45)]
+    feed = _shape_feed(
+        tmp_path / "mixed",
+        stops,
+        [
+            ("bent", "bend", ["A", "B"]),
+            ("none", "", ["A", "B"]),
+            ("lost", "x", ["A", "B"]),
+        ],
+        {"bend": bend},
+    )
+    edges = _shape_edges(feed)
+    straight = _metres(stops["A"], stops["B"])
+    assert edges.loc[("R_bent", "A", "B"), "length_source"] == "shape"
+    assert edges.loc[("R_bent", "A", "B"), "length"] == pytest.approx(
+        _metres(bend[0], bend[1]) + _metres(bend[1], bend[2]), rel=1e-3
+    )
+    assert edges.loc[("R_bent", "A", "B"), "length"] > straight
+    assert len(edges.loc[("R_bent", "A", "B"), "geometry"].coords) == 3
+    for route in ("R_none", "R_lost"):
+        assert edges.loc[(route, "A", "B"), "length_source"] == "straight"
+        assert edges.loc[(route, "A", "B"), "length"] == pytest.approx(straight)
+
+
+def test_feeds_without_shapes_get_straight_lengths(feed):
+    edges = _shape_edges(feed)
+    assert set(edges["length_source"]) == {"straight"}
+    edge = edges.loc[("R1", "A", "B")]
+    assert edge["length"] == pytest.approx(_metres((-0.42, 39.45), (-0.41, 39.46)))
