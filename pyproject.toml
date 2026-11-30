@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "multimodalpy"
 version = "0.7.0"
-description = "Easy creation of multimodal transport networks"
+description = "Multimodal transport networks from OpenStreetMap and GTFS data, ready for analysis"
 readme = "README.md"
 
 
@@ -18,7 +18,16 @@ authors = [
   { name = "Aida Villalba Ortiz", email = "aivilor@upv.es" },
 
 ]
-keywords = ["multimodal", "networks", "transport"]
+keywords = [
+  "multimodal",
+  "transport networks",
+  "public transport",
+  "GTFS",
+  "OpenStreetMap",
+  "multilayer networks",
+  "accessibility",
+  "isochrones",
+]
 
 classifiers = [
   "Development Status :: 4 - Beta",

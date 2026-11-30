@@ -18,9 +18,10 @@ writes every network in the formats requested::
 layers in memory instead, for a study area from :func:`multimodalpy.find_area`.
 
 Modes are split between the two sources: "walking", "bike" and "driving"
-come from OpenStreetMap; "bus" and "train" from the official GTFS feeds of
-Spain's National Access Point (NAP), which needs a free API key, and from
-any feeds of your own (``gtfs_feeds``).
+come from OpenStreetMap; "bus" and "train" from GTFS feeds: those of your own
+(``gtfs_feeds``) and, for a study area in Spain, the official feeds of
+Spain's National Access Point (NAP), which needs a free API key. With
+``multimodal=True`` all of them are also joined into one multimodal network.
 """
 
 from __future__ import annotations
