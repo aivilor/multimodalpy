@@ -29,3 +29,21 @@ def no_overpass_status(monkeypatch):
     from multimodalpy import _overpass
 
     monkeypatch.setattr(_overpass, "_overpass_pause", lambda *args, **kwargs: 0.0)
+
+
+@pytest.fixture(autouse=True)
+def no_geofabrik(monkeypatch):
+    """Never reach Geofabrik from the tests.
+
+    OpenStreetMap networks come from Geofabrik by default
+    (``osm_source="geofabrik"``): its index and downloads go through
+    ``_pbf.find_geofabrik_extracts`` and ``_pbf.download_extract``, which
+    fail here. The tests of the Geofabrik source replace them with fakes.
+    """
+    from multimodalpy import _pbf
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("a test tried to reach Geofabrik")
+
+    monkeypatch.setattr(_pbf, "find_geofabrik_extracts", refuse)
+    monkeypatch.setattr(_pbf, "download_extract", refuse)

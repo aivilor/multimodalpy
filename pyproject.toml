@@ -38,9 +38,11 @@ dependencies = [
   "osmnx>=2.0",
   "pandas>=2.0",
   "requests>=2.27",
-  "shapely>=2.0",
+  "shapely>=2.1",
   "pooch>=1.8",
   "scipy>=1.11",
+  "pyrosm>=0.29.1",
+  "osmium>=4.0",
 ]
 
 

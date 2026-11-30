@@ -1295,12 +1295,18 @@ def _build_stop_to_stop_trip_records(
         ["trip_id", "stop_sequence"]
     )
 
+    # Numbers even with no rows: on an empty table ``apply`` keeps the text
+    # type of the column, which can't be subtracted with pyarrow strings.
     if "departure_time" in work.columns:
-        work["departure_seconds"] = work["departure_time"].apply(gtfs_time_to_seconds)
+        work["departure_seconds"] = pd.to_numeric(
+            work["departure_time"].apply(gtfs_time_to_seconds), errors="coerce"
+        )
     else:
         work["departure_seconds"] = float("nan")
     if "arrival_time" in work.columns:
-        work["arrival_seconds"] = work["arrival_time"].apply(gtfs_time_to_seconds)
+        work["arrival_seconds"] = pd.to_numeric(
+            work["arrival_time"].apply(gtfs_time_to_seconds), errors="coerce"
+        )
     else:
         work["arrival_seconds"] = work["departure_seconds"]
 

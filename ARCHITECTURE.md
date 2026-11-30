@@ -33,6 +33,7 @@ multimodalpy/
 │       ├── _nap.py            # NAP client: API key, .env, GTFS feed downloads
 │       ├── _osm.py            # OSM download and standardization per mode
 │       ├── _overpass.py       # Overpass access: OSMDownloadError, retries, settings
+│       ├── _pbf.py            # Geofabrik extracts and PBF files: choose, download, crop, read
 │       ├── _gtfs.py           # GTFS download and standardization
 │       ├── _matrix.py         # CSR matrix (matrix.npz) and network loading
 │       ├── _writers.py        # writing every output format
@@ -46,6 +47,8 @@ multimodalpy/
 │   ├── test_area_geometry.py
 │   ├── test_multipart_area.py
 │   ├── test_overpass.py
+│   ├── test_pbf.py
+│   ├── test_osm_pbf_source.py
 │   ├── test_gtfs.py
 │   ├── test_matrix.py
 │   ├── test_network_loading.py

@@ -17,6 +17,7 @@ output_dir/
 ├── manifest.json            what download_network() did (the returned manifest)
 ├── gtfs_report.csv          with bus or train: what happened to each GTFS dataset
 ├── gtfs_zips/               the GTFS zips downloaded (keep_gtfs_zips=True, the default)
+├── osm_pbf/<area>.osm.pbf   the OpenStreetMap data of the area (keep_osm_pbf=True)
 └── <area>.gpkg              only with formats="geopackage"
 ```
 
@@ -111,6 +112,8 @@ each province: an operator missing from the report is not on the NAP.
 | `formats` | `"geojson"` | A format or a list of formats. With a list, download and normalisation run once and only the writing step repeats. |
 | `crs` | `"EPSG:4326"` | CRS of every output layer. |
 | `connect_parts` | `True` | Add the roads joining the parts of a multi-part municipality (see "Municipalities in several parts"). |
+| `osm_source` | `"geofabrik"` | Where the street networks come from (see "Street data" in [From study area to data](#from-study-area-to-data)): a Geofabrik extract, or `"overpass"`. |
+| `keep_osm_pbf` | `False` | With Geofabrik, keep the OpenStreetMap data cropped to the area as `osm_pbf/<area>.osm.pbf`. |
 | `gtfs_service_date` | `None` | Count only the GTFS trips that run on this day (see [Which trips count](#which-trips-count)). |
 | `gtfs_feeds` | `None` | GTFS feeds from outside the NAP, `{name: source}` or a list of sources (http(s) addresses; local files go to `build_network()`). Processed like the NAP's, and listed in the manifest's `gtfs_feeds`. Without a NAP key, only these are used. |
 | `write_schedule` | `False` | Also write the trip-by-trip timetable of each GTFS feed. Off by default because it is by far the largest part of a download. |
@@ -127,13 +130,19 @@ It returns a manifest, also saved as `manifest.json` in the output folder
 (`files`, and `files_by_format` when several formats were asked for) and, when a
 public transport mode was requested but produced no data, a `gtfs_status` field
 saying why. When parts of a multi-part municipality could not be connected, an
-`unconnected_parts` field lists them per mode, e.g. `{"driving": [3]}`. When an
-OpenStreetMap network could not be downloaded from the Overpass server, a
-`failed_modes` field gives the reason per mode, e.g.
+`unconnected_parts` field lists them per mode, e.g. `{"driving": [3]}`.
+
+With street modes, `osm_source` says where their data came from:
+`"geofabrik"`, with `osm_extracts` (each extract's `id`, `name`, `url` and
+download size in `bytes`) and `osm_data_date` (the date of the data in the
+extract, e.g. `"2026-11-29T21:21:33Z"`; the oldest when there are several), and
+`osm_pbf_file` with `keep_osm_pbf`; or `"overpass"`, with `overpass_server`.
+When an OpenStreetMap network could not be obtained, a `failed_modes` field
+gives the reason per mode, e.g.
 `{"bike": "Could not download the walking and bike networks ... HTTP 502 ..."}`;
-the other networks are written as usual. The street modes are downloaded with a
-single Overpass query, so when the server fails it they are all listed; a mode
-can also fail alone when the area has no street of its kind. Diagnostic messages go through `logging` and are silent unless the
+the other networks are written as usual. The street modes come from a single
+Geofabrik extract or Overpass query, so when it fails they are all listed; a
+mode can also fail alone when the area has no street of its kind. Diagnostic messages go through `logging` and are silent unless the
 application enables them, e.g. `logging.basicConfig(level=logging.INFO)`.
 
 With `multimodal=True` the manifest has a `multimodal` entry: `written`, the
@@ -146,7 +155,9 @@ and `reason` says why.
 `build_network()` returns the same manifest, with `built_with` set to
 `"build_network"` and the sources it used: `source_dir` (or `null`),
 `osm_networks` (the file each street network came from) and `gtfs_feeds`.
-`connect_parts` is not there, since it only applies to downloads.
+With `osm_pbf` it also has `osm_source` `"pbf"`, `osm_pbf` (the file) and
+`osm_data_date` (the date of its data, if the file has one).
+`connect_parts` is not there, since it only applies to downloads and `osm_pbf`.
 
 ## Column names
 
@@ -815,6 +826,23 @@ crossed with the municipal boundaries, measuring areas in an equal-area CRS
 
 OSM is downloaded and GTFS clipped with the user's polygon, not with the
 municipalities'. `area_code` and `province` only apply to a search by name.
+
+**Street data: Geofabrik or Overpass.** With `osm_source="geofabrik"` (the
+default), the area osmnx would download (the study area, or the convex hull of
+its parts with `connect_parts`, plus the 500 m osmnx adds around it before
+cutting the network) chooses the Geofabrik extracts: the smallest single extract
+that contains it (an extract counts as containing it when less than 0.1% of it
+lies outside, e.g. a strip of sea), unless a few smaller extracts cover it
+together for fewer bytes, chosen greedily by area added per byte. Only
+Geofabrik's extracts are used: they are cut so that every way crossing their
+edge is whole. The extracts are cropped to that area plus 200 m with pyrosm (a
+way with a node inside is kept whole, with all its nodes), and the ways with a
+`highway` tag are read with osmium as an Overpass answer. Each network is then
+built from the ways that pass osmnx's filter for its mode, through the steps of
+`osmnx.graph_from_polygon` (graph of the widened area, simplification, cut to
+the area), so it is the network Overpass gives for the same data.
+`build_network(osm_pbf=...)` does the same with your file instead of the
+extracts.
 
 **Boundary buffer.** The exported `study_area_boundary` is always the exact
 municipal boundary. `buffer_m` (default 0) widens only the area used to download

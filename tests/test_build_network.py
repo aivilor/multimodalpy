@@ -469,7 +469,10 @@ def test_cli_build_passes_every_option(monkeypatch, capsys):
     ("arguments", "message"),
     [
         (["--source-dir", "dl"], "give the study area"),
-        (["--area", "Valencia"], "give --source-dir, --osm-network or --gtfs-feed"),
+        (
+            ["--area", "Valencia"],
+            "give --source-dir, --osm-network, --osm-pbf or --gtfs-feed",
+        ),
         (["--area", "Valencia", "--osm-network", "streets.gpkg"], "MODE=PATH"),
     ],
 )

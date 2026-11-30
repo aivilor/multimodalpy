@@ -127,7 +127,9 @@ def _boundary(geometry) -> gpd.GeoDataFrame:
 
 def _layers(geometry, **kwargs):
     with pytest.warns(UserWarning) if kwargs.pop("expect_warning", False) else _no_op():
-        result = network.download_osm(_boundary(geometry), modes=["driving"], **kwargs)
+        result = network.download_osm(
+            _boundary(geometry), modes=["driving"], osm_source="overpass", **kwargs
+        )
     return result["driving"]
 
 
@@ -178,7 +180,9 @@ def test_network_is_downloaded_over_the_hull_of_the_parts(downloads):
 def test_part_without_road_access_is_reported_not_fatal(downloads):
     with pytest.warns(UserWarning, match=r"part\(s\) 3 "):
         out = network.download_osm(
-            _boundary(MultiPolygon([MAIN, EXCLAVE, ISLET])), modes=["driving"]
+            _boundary(MultiPolygon([MAIN, EXCLAVE, ISLET])),
+            modes=["driving"],
+            osm_source="overpass",
         )["driving"]
 
     assert out["unconnected_parts"] == [3]  # numbered by size: the islet is 3rd
@@ -242,7 +246,7 @@ def test_download_network_connects_by_default_and_reports_unconnected_parts(
 
     with pytest.warns(UserWarning, match=r"part\(s\) 3 "):
         manifest = network.download_network(
-            "Test", modes=["driving"], output_dir=tmp_path
+            "Test", modes=["driving"], output_dir=tmp_path, osm_source="overpass"
         )
 
     assert seen["connect_parts"] is True

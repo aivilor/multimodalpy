@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import argparse
 import re
+from pathlib import Path
 
 from . import network
+from ._osm import OSM_SOURCES
 from .network import FORMATS
 
 
@@ -217,16 +219,37 @@ def main(argv: list[str] | None = None) -> None:
         help="Don't add the roads joining the parts of a multi-part municipality.",
     )
     parser.add_argument(
+        "--osm-source",
+        choices=OSM_SOURCES,
+        default="geofabrik",
+        help=(
+            "Where the walking, bike and driving networks come from: a "
+            "Geofabrik extract (download.geofabrik.de) or an Overpass server "
+            "(default: geofabrik)."
+        ),
+    )
+    parser.add_argument(
+        "--keep-osm-pbf",
+        action="store_true",
+        help=(
+            "With --osm-source geofabrik, keep the OpenStreetMap data cropped "
+            "to the area in osm_pbf/, for 'multimodalpy build --osm-pbf'."
+        ),
+    )
+    parser.add_argument(
         "--overpass-url",
         help=(
-            "Overpass API server for the OpenStreetMap networks "
+            "With --osm-source overpass: the Overpass API server "
             "(default: osmnx's, https://overpass-api.de/api)."
         ),
     )
     parser.add_argument(
         "--osm-timeout",
         type=float,
-        help="Seconds to wait for each Overpass answer (default: 180).",
+        help=(
+            "With --osm-source overpass: seconds to wait for each answer "
+            "(default: 180)."
+        ),
     )
     _add_gtfs_options(parser)
     parser.add_argument(
@@ -267,6 +290,8 @@ def main(argv: list[str] | None = None) -> None:
         province=args.province,
         buffer_m=args.buffer_m,
         connect_parts=args.connect_parts,
+        osm_source=args.osm_source,
+        keep_osm_pbf=args.keep_osm_pbf,
         overpass_url=args.overpass_url,
         osm_timeout=args.osm_timeout,
         gtfs_feeds=gtfs_feeds or None,
@@ -302,6 +327,30 @@ def _build(arguments: list[str]) -> None:
         ),
     )
     parser.add_argument(
+        "--osm-pbf",
+        metavar="PATH",
+        help=(
+            "An OpenStreetMap file (.osm.pbf) holding the area, e.g. a "
+            "Geofabrik extract: the street networks of --pbf-modes are built "
+            "from it."
+        ),
+    )
+    parser.add_argument(
+        "--pbf-modes",
+        nargs="+",
+        default=["walking"],
+        help="With --osm-pbf: walking, bike and/or driving (default: walking).",
+    )
+    parser.add_argument(
+        "--no-connect-parts",
+        dest="connect_parts",
+        action="store_false",
+        help=(
+            "With --osm-pbf: don't add the roads joining the parts of a "
+            "multi-part municipality."
+        ),
+    )
+    parser.add_argument(
         "--gtfs-feed",
         action="append",
         metavar="[NAME=]PATH",
@@ -321,12 +370,15 @@ def _build(arguments: list[str]) -> None:
             parser.error(f"--osm-network: expected MODE=PATH, got {value!r}")
         osm_networks[match.group(1)] = match.group(2)
     gtfs_feeds = [_feed_argument(value) for value in args.gtfs_feed or []]
-    if not (osm_networks or gtfs_feeds or args.source_dir):
-        parser.error("give --source-dir, --osm-network or --gtfs-feed")
+    if not (osm_networks or gtfs_feeds or args.source_dir or args.osm_pbf):
+        parser.error("give --source-dir, --osm-network, --osm-pbf or --gtfs-feed")
     manifest = network.build_network(
         osm_networks or None,
         gtfs_feeds or None,
         source_dir=args.source_dir,
+        osm_pbf=args.osm_pbf,
+        pbf_modes=args.pbf_modes,
+        connect_parts=args.connect_parts,
         area_name=args.area,
         boundaries_path=args.boundaries,
         area_code=args.area_code,
@@ -372,6 +424,22 @@ def _peak_periods_argument(
     return periods
 
 
+def _osm_source_line(manifest: dict) -> str | None:
+    """Where the street networks came from, in a few words, or ``None``."""
+    source = manifest.get("osm_source")
+    if source == "geofabrik":
+        extracts = ", ".join(str(e["id"]) for e in manifest.get("osm_extracts", []))
+        where = f"Geofabrik ({extracts})"
+    elif source == "pbf":
+        where = Path(str(manifest.get("osm_pbf"))).name
+    elif source == "overpass":
+        return f"Overpass ({manifest.get('overpass_server')})"
+    else:
+        return None
+    date = manifest.get("osm_data_date")
+    return f"{where}, data of {str(date)[:10]}" if date else where
+
+
 def summary(manifest: dict) -> str:
     """Summarize in a few lines what download_network or build_network wrote."""
     from ._osm import _network_type
@@ -387,6 +455,9 @@ def summary(manifest: dict) -> str:
             streets.append(label)
     if streets:
         lines.append(f"  streets: {', '.join(streets)}")
+        source = _osm_source_line(manifest)
+        if source:
+            lines.append(f"  streets from: {source}")
     datasets = manifest.get("gtfs_datasets") or []
     if datasets:
         lines.append(f"  bus/train: {len(datasets)} feed(s): {', '.join(datasets)}")
