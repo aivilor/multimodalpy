@@ -1,0 +1,1429 @@
+{
+ "about": "Expected multimodal network of the test network, from the model's formulas (README.md). null weight = infinite (cannot be travelled).",
+ "options": {
+  "gtfs_service_date": "2026-11-25",
+  "gtfs_hour_range": [
+   6,
+   10
+  ],
+  "gtfs_peak_periods": {
+   "morning": [
+    7,
+    9
+   ]
+  }
+ },
+ "walk_speed_mps": 1.3888888888888888,
+ "parking_seconds": {
+  "driving": 300.0,
+  "bike": 60.0
+ },
+ "max_access_m": 500.0,
+ "scenarios": [
+  "length",
+  "length_mor",
+  "length_rod",
+  "tts_m",
+  "tts_md",
+  "tts_m_mor",
+  "tts_md_mor",
+  "tts_m_rod",
+  "tts_md_rod"
+ ],
+ "layer_order": [
+  "walking",
+  "bus",
+  "train",
+  "bike",
+  "driving"
+ ],
+ "layer_groups": {
+  "none": [
+   "walking",
+   "bus",
+   "train"
+  ],
+  "bike": [
+   "bike"
+  ],
+  "car": [
+   "driving"
+  ]
+ },
+ "transit_nodes": [
+  {
+   "layer": "bus",
+   "node_id": "bus_a:1:A1",
+   "dataset": "bus_a",
+   "route_id": "1",
+   "stop_id": "A1",
+   "route_type": 3
+  },
+  {
+   "layer": "bus",
+   "node_id": "bus_a:1:A2",
+   "dataset": "bus_a",
+   "route_id": "1",
+   "stop_id": "A2",
+   "route_type": 3
+  },
+  {
+   "layer": "bus",
+   "node_id": "bus_a:1:A3",
+   "dataset": "bus_a",
+   "route_id": "1",
+   "stop_id": "A3",
+   "route_type": 3
+  },
+  {
+   "layer": "bus",
+   "node_id": "bus_a:1:A4",
+   "dataset": "bus_a",
+   "route_id": "1",
+   "stop_id": "A4",
+   "route_type": 3
+  },
+  {
+   "layer": "bus",
+   "node_id": "bus_a:C:A2",
+   "dataset": "bus_a",
+   "route_id": "C",
+   "stop_id": "A2",
+   "route_type": 3
+  },
+  {
+   "layer": "bus",
+   "node_id": "bus_a:C:A3",
+   "dataset": "bus_a",
+   "route_id": "C",
+   "stop_id": "A3",
+   "route_type": 3
+  },
+  {
+   "layer": "bus",
+   "node_id": "bus_a:C:A5",
+   "dataset": "bus_a",
+   "route_id": "C",
+   "stop_id": "A5",
+   "route_type": 3
+  },
+  {
+   "layer": "bus",
+   "node_id": "bus_a:C:A1",
+   "dataset": "bus_a",
+   "route_id": "C",
+   "stop_id": "A1",
+   "route_type": 3
+  },
+  {
+   "layer": "bus",
+   "node_id": "bus_b:1:B1",
+   "dataset": "bus_b",
+   "route_id": "1",
+   "stop_id": "B1",
+   "route_type": 3
+  },
+  {
+   "layer": "bus",
+   "node_id": "bus_b:1:B2",
+   "dataset": "bus_b",
+   "route_id": "1",
+   "stop_id": "B2",
+   "route_type": 3
+  },
+  {
+   "layer": "bus",
+   "node_id": "bus_b:1:B3",
+   "dataset": "bus_b",
+   "route_id": "1",
+   "stop_id": "B3",
+   "route_type": 3
+  },
+  {
+   "layer": "bus",
+   "node_id": "bus_b:1:B4",
+   "dataset": "bus_b",
+   "route_id": "1",
+   "stop_id": "B4",
+   "route_type": 3
+  },
+  {
+   "layer": "train",
+   "node_id": "mixed:M:M1",
+   "dataset": "mixed",
+   "route_id": "M",
+   "stop_id": "M1",
+   "route_type": 1
+  },
+  {
+   "layer": "train",
+   "node_id": "mixed:M:M2",
+   "dataset": "mixed",
+   "route_id": "M",
+   "stop_id": "M2",
+   "route_type": 1
+  },
+  {
+   "layer": "train",
+   "node_id": "mixed:M:M3",
+   "dataset": "mixed",
+   "route_id": "M",
+   "stop_id": "M3",
+   "route_type": 1
+  },
+  {
+   "layer": "bus",
+   "node_id": "mixed:R:M1",
+   "dataset": "mixed",
+   "route_id": "R",
+   "stop_id": "M1",
+   "route_type": 3
+  },
+  {
+   "layer": "bus",
+   "node_id": "mixed:R:M3",
+   "dataset": "mixed",
+   "route_id": "R",
+   "stop_id": "M3",
+   "route_type": 3
+  }
+ ],
+ "parking_nodes": {
+  "driving": [
+   1000,
+   1001,
+   1002,
+   1003,
+   1010,
+   1011,
+   1012,
+   1013
+  ],
+  "bike": [
+   1000,
+   1001,
+   1002,
+   1003,
+   1010,
+   1011,
+   1012,
+   1013
+  ]
+ },
+ "no_access": [
+  {
+   "node_id": "bus_b:1:B4",
+   "distance_m": 688.354
+  }
+ ],
+ "edges": [
+  {
+   "from_layer": "bus",
+   "from_node": "bus_a:1:A1",
+   "to_layer": "bus",
+   "to_node": "bus_a:1:A2",
+   "edge_type": "transit",
+   "weights": {
+    "length": 860.50384,
+    "length_mor": 860.50384,
+    "length_rod": 860.50384,
+    "tts_m": 120.0,
+    "tts_md": 120.0,
+    "tts_m_mor": 120.0,
+    "tts_md_mor": 120.0,
+    "tts_m_rod": 120.0,
+    "tts_md_rod": 120.0
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_a:1:A2",
+   "to_layer": "bus",
+   "to_node": "bus_a:1:A3",
+   "edge_type": "transit",
+   "weights": {
+    "length": 968.332918,
+    "length_mor": 968.332918,
+    "length_rod": 968.332918,
+    "tts_m": 200.0,
+    "tts_md": 180.0,
+    "tts_m_mor": 210.0,
+    "tts_md_mor": 180.0,
+    "tts_m_rod": 180.0,
+    "tts_md_rod": 180.0
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_a:1:A3",
+   "to_layer": "bus",
+   "to_node": "bus_a:1:A4",
+   "edge_type": "transit",
+   "weights": {
+    "length": 860.50384,
+    "length_mor": 860.50384,
+    "length_rod": 860.50384,
+    "tts_m": 120.0,
+    "tts_md": 120.0,
+    "tts_m_mor": 120.0,
+    "tts_md_mor": 120.0,
+    "tts_m_rod": 120.0,
+    "tts_md_rod": 120.0
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1000,
+   "to_layer": "bus",
+   "to_node": "bus_a:1:A1",
+   "edge_type": "board",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 1200.0,
+    "tts_md": 1200.0,
+    "tts_m_mor": 900.0,
+    "tts_md_mor": 900.0,
+    "tts_m_rod": 1800.0,
+    "tts_md_rod": 1800.0
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_a:1:A1",
+   "to_layer": "walking",
+   "to_node": 1000,
+   "edge_type": "alight",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 0.0,
+    "tts_md": 0.0,
+    "tts_m_mor": 0.0,
+    "tts_md_mor": 0.0,
+    "tts_m_rod": 0.0,
+    "tts_md_rod": 0.0
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1001,
+   "to_layer": "bus",
+   "to_node": "bus_a:1:A2",
+   "edge_type": "board",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 1200.0,
+    "tts_md": 1200.0,
+    "tts_m_mor": 900.0,
+    "tts_md_mor": 900.0,
+    "tts_m_rod": 1800.0,
+    "tts_md_rod": 1800.0
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_a:1:A2",
+   "to_layer": "walking",
+   "to_node": 1001,
+   "edge_type": "alight",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 0.0,
+    "tts_md": 0.0,
+    "tts_m_mor": 0.0,
+    "tts_md_mor": 0.0,
+    "tts_m_rod": 0.0,
+    "tts_md_rod": 0.0
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1002,
+   "to_layer": "bus",
+   "to_node": "bus_a:1:A3",
+   "edge_type": "board",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 1200.0,
+    "tts_md": 1200.0,
+    "tts_m_mor": 900.0,
+    "tts_md_mor": 900.0,
+    "tts_m_rod": 1800.0,
+    "tts_md_rod": 1800.0
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_a:1:A3",
+   "to_layer": "walking",
+   "to_node": 1002,
+   "edge_type": "alight",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 0.0,
+    "tts_md": 0.0,
+    "tts_m_mor": 0.0,
+    "tts_md_mor": 0.0,
+    "tts_m_rod": 0.0,
+    "tts_md_rod": 0.0
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1003,
+   "to_layer": "bus",
+   "to_node": "bus_a:1:A4",
+   "edge_type": "board",
+   "weights": {
+    "length": null,
+    "length_mor": null,
+    "length_rod": null,
+    "tts_m": null,
+    "tts_md": null,
+    "tts_m_mor": null,
+    "tts_md_mor": null,
+    "tts_m_rod": null,
+    "tts_md_rod": null
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_a:1:A4",
+   "to_layer": "walking",
+   "to_node": 1003,
+   "edge_type": "alight",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 0.0,
+    "tts_md": 0.0,
+    "tts_m_mor": 0.0,
+    "tts_md_mor": 0.0,
+    "tts_m_rod": 0.0,
+    "tts_md_rod": 0.0
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_a:C:A2",
+   "to_layer": "bus",
+   "to_node": "bus_a:C:A3",
+   "edge_type": "transit",
+   "weights": {
+    "length": 860.50384,
+    "length_mor": 860.50384,
+    "length_rod": null,
+    "tts_m": 100.0,
+    "tts_md": 100.0,
+    "tts_m_mor": 100.0,
+    "tts_md_mor": 100.0,
+    "tts_m_rod": null,
+    "tts_md_rod": null
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_a:C:A3",
+   "to_layer": "bus",
+   "to_node": "bus_a:C:A5",
+   "edge_type": "transit",
+   "weights": {
+    "length": 1030.059987,
+    "length_mor": 1030.059987,
+    "length_rod": null,
+    "tts_m": 100.0,
+    "tts_md": 100.0,
+    "tts_m_mor": 100.0,
+    "tts_md_mor": 100.0,
+    "tts_m_rod": null,
+    "tts_md_rod": null
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_a:C:A5",
+   "to_layer": "bus",
+   "to_node": "bus_a:C:A2",
+   "edge_type": "transit",
+   "weights": {
+    "length": 566.225023,
+    "length_mor": 566.225023,
+    "length_rod": null,
+    "tts_m": 100.0,
+    "tts_md": 100.0,
+    "tts_m_mor": 100.0,
+    "tts_md_mor": 100.0,
+    "tts_m_rod": null,
+    "tts_md_rod": null
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_a:C:A2",
+   "to_layer": "bus",
+   "to_node": "bus_a:C:A1",
+   "edge_type": "transit",
+   "weights": {
+    "length": 860.50384,
+    "length_mor": 860.50384,
+    "length_rod": null,
+    "tts_m": 100.0,
+    "tts_md": 100.0,
+    "tts_m_mor": 100.0,
+    "tts_md_mor": 100.0,
+    "tts_m_rod": null,
+    "tts_md_rod": null
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1001,
+   "to_layer": "bus",
+   "to_node": "bus_a:C:A2",
+   "edge_type": "board",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": null,
+    "tts_m": 3600.0,
+    "tts_md": 3600.0,
+    "tts_m_mor": 1800.0,
+    "tts_md_mor": 1800.0,
+    "tts_m_rod": null,
+    "tts_md_rod": null
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_a:C:A2",
+   "to_layer": "walking",
+   "to_node": 1001,
+   "edge_type": "alight",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 0.0,
+    "tts_md": 0.0,
+    "tts_m_mor": 0.0,
+    "tts_md_mor": 0.0,
+    "tts_m_rod": 0.0,
+    "tts_md_rod": 0.0
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1002,
+   "to_layer": "bus",
+   "to_node": "bus_a:C:A3",
+   "edge_type": "board",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": null,
+    "tts_m": 3600.0,
+    "tts_md": 3600.0,
+    "tts_m_mor": 1800.0,
+    "tts_md_mor": 1800.0,
+    "tts_m_rod": null,
+    "tts_md_rod": null
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_a:C:A3",
+   "to_layer": "walking",
+   "to_node": 1002,
+   "edge_type": "alight",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 0.0,
+    "tts_md": 0.0,
+    "tts_m_mor": 0.0,
+    "tts_md_mor": 0.0,
+    "tts_m_rod": 0.0,
+    "tts_md_rod": 0.0
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1011,
+   "to_layer": "bus",
+   "to_node": "bus_a:C:A5",
+   "edge_type": "board",
+   "weights": {
+    "length": 11.102456,
+    "length_mor": 11.102456,
+    "length_rod": null,
+    "tts_m": 3607.993768,
+    "tts_md": 3607.993768,
+    "tts_m_mor": 1807.993768,
+    "tts_md_mor": 1807.993768,
+    "tts_m_rod": null,
+    "tts_md_rod": null
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_a:C:A5",
+   "to_layer": "walking",
+   "to_node": 1011,
+   "edge_type": "alight",
+   "weights": {
+    "length": 11.102456,
+    "length_mor": 11.102456,
+    "length_rod": 11.102456,
+    "tts_m": 7.993768,
+    "tts_md": 7.993768,
+    "tts_m_mor": 7.993768,
+    "tts_md_mor": 7.993768,
+    "tts_m_rod": 7.993768,
+    "tts_md_rod": 7.993768
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1000,
+   "to_layer": "bus",
+   "to_node": "bus_a:C:A1",
+   "edge_type": "board",
+   "weights": {
+    "length": null,
+    "length_mor": null,
+    "length_rod": null,
+    "tts_m": null,
+    "tts_md": null,
+    "tts_m_mor": null,
+    "tts_md_mor": null,
+    "tts_m_rod": null,
+    "tts_md_rod": null
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_a:C:A1",
+   "to_layer": "walking",
+   "to_node": 1000,
+   "edge_type": "alight",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 0.0,
+    "tts_md": 0.0,
+    "tts_m_mor": 0.0,
+    "tts_md_mor": 0.0,
+    "tts_m_rod": 0.0,
+    "tts_md_rod": 0.0
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_b:1:B1",
+   "to_layer": "bus",
+   "to_node": "bus_b:1:B2",
+   "edge_type": "transit",
+   "weights": {
+    "length": 555.122566,
+    "length_mor": 555.122566,
+    "length_rod": 555.122566,
+    "tts_m": 150.0,
+    "tts_md": 150.0,
+    "tts_m_mor": 150.0,
+    "tts_md_mor": 150,
+    "tts_m_rod": 150.0,
+    "tts_md_rod": 150
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_b:1:B2",
+   "to_layer": "bus",
+   "to_node": "bus_b:1:B3",
+   "edge_type": "transit",
+   "weights": {
+    "length": 860.442248,
+    "length_mor": 860.442248,
+    "length_rod": 860.442248,
+    "tts_m": 90.0,
+    "tts_md": 90.0,
+    "tts_m_mor": 90.0,
+    "tts_md_mor": 90,
+    "tts_m_rod": 90.0,
+    "tts_md_rod": 90
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_b:1:B3",
+   "to_layer": "bus",
+   "to_node": "bus_b:1:B4",
+   "edge_type": "transit",
+   "weights": {
+    "length": 688.353799,
+    "length_mor": 688.353799,
+    "length_rod": 688.353799,
+    "tts_m": 200.0,
+    "tts_md": 200.0,
+    "tts_m_mor": 200.0,
+    "tts_md_mor": 200,
+    "tts_m_rod": 200.0,
+    "tts_md_rod": 200
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1002,
+   "to_layer": "bus",
+   "to_node": "bus_b:1:B1",
+   "edge_type": "board",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 1800.0,
+    "tts_md": 1800.0,
+    "tts_m_mor": 1200.0,
+    "tts_md_mor": 1200.0,
+    "tts_m_rod": 3600.0,
+    "tts_md_rod": 3600.0
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_b:1:B1",
+   "to_layer": "walking",
+   "to_node": 1002,
+   "edge_type": "alight",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 0.0,
+    "tts_md": 0.0,
+    "tts_m_mor": 0.0,
+    "tts_md_mor": 0.0,
+    "tts_m_rod": 0.0,
+    "tts_md_rod": 0.0
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1012,
+   "to_layer": "bus",
+   "to_node": "bus_b:1:B2",
+   "edge_type": "board",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 1800.0,
+    "tts_md": 1800.0,
+    "tts_m_mor": 1200.0,
+    "tts_md_mor": 1200.0,
+    "tts_m_rod": 3600.0,
+    "tts_md_rod": 3600.0
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_b:1:B2",
+   "to_layer": "walking",
+   "to_node": 1012,
+   "edge_type": "alight",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 0.0,
+    "tts_md": 0.0,
+    "tts_m_mor": 0.0,
+    "tts_md_mor": 0.0,
+    "tts_m_rod": 0.0,
+    "tts_md_rod": 0.0
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1013,
+   "to_layer": "bus",
+   "to_node": "bus_b:1:B3",
+   "edge_type": "board",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 1800.0,
+    "tts_md": 1800.0,
+    "tts_m_mor": 1200.0,
+    "tts_md_mor": 1200.0,
+    "tts_m_rod": 3600.0,
+    "tts_md_rod": 3600.0
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "bus_b:1:B3",
+   "to_layer": "walking",
+   "to_node": 1013,
+   "edge_type": "alight",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 0.0,
+    "tts_md": 0.0,
+    "tts_m_mor": 0.0,
+    "tts_md_mor": 0.0,
+    "tts_m_rod": 0.0,
+    "tts_md_rod": 0.0
+   }
+  },
+  {
+   "from_layer": "train",
+   "from_node": "mixed:M:M1",
+   "to_layer": "train",
+   "to_node": "mixed:M:M2",
+   "edge_type": "transit",
+   "weights": {
+    "length": 860.442248,
+    "length_mor": 860.442248,
+    "length_rod": 860.442248,
+    "tts_m": 60.0,
+    "tts_md": 60.0,
+    "tts_m_mor": 60.0,
+    "tts_md_mor": 60.0,
+    "tts_m_rod": 60.0,
+    "tts_md_rod": 60.0
+   }
+  },
+  {
+   "from_layer": "train",
+   "from_node": "mixed:M:M2",
+   "to_layer": "train",
+   "to_node": "mixed:M:M3",
+   "edge_type": "transit",
+   "weights": {
+    "length": 1720.884494,
+    "length_mor": 1720.884494,
+    "length_rod": 1720.884494,
+    "tts_m": 120.0,
+    "tts_md": 120.0,
+    "tts_m_mor": 120.0,
+    "tts_md_mor": 120.0,
+    "tts_m_rod": 120.0,
+    "tts_md_rod": 120.0
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1010,
+   "to_layer": "train",
+   "to_node": "mixed:M:M1",
+   "edge_type": "board",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 300.0,
+    "tts_md": 300.0,
+    "tts_m_mor": 300.0,
+    "tts_md_mor": 300.0,
+    "tts_m_rod": 300.0,
+    "tts_md_rod": 300.0
+   }
+  },
+  {
+   "from_layer": "train",
+   "from_node": "mixed:M:M1",
+   "to_layer": "walking",
+   "to_node": 1010,
+   "edge_type": "alight",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 0.0,
+    "tts_md": 0.0,
+    "tts_m_mor": 0.0,
+    "tts_md_mor": 0.0,
+    "tts_m_rod": 0.0,
+    "tts_md_rod": 0.0
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1011,
+   "to_layer": "train",
+   "to_node": "mixed:M:M2",
+   "edge_type": "board",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 300.0,
+    "tts_md": 300.0,
+    "tts_m_mor": 300.0,
+    "tts_md_mor": 300.0,
+    "tts_m_rod": 300.0,
+    "tts_md_rod": 300.0
+   }
+  },
+  {
+   "from_layer": "train",
+   "from_node": "mixed:M:M2",
+   "to_layer": "walking",
+   "to_node": 1011,
+   "edge_type": "alight",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 0.0,
+    "tts_md": 0.0,
+    "tts_m_mor": 0.0,
+    "tts_md_mor": 0.0,
+    "tts_m_rod": 0.0,
+    "tts_md_rod": 0.0
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1013,
+   "to_layer": "train",
+   "to_node": "mixed:M:M3",
+   "edge_type": "board",
+   "weights": {
+    "length": null,
+    "length_mor": null,
+    "length_rod": null,
+    "tts_m": null,
+    "tts_md": null,
+    "tts_m_mor": null,
+    "tts_md_mor": null,
+    "tts_m_rod": null,
+    "tts_md_rod": null
+   }
+  },
+  {
+   "from_layer": "train",
+   "from_node": "mixed:M:M3",
+   "to_layer": "walking",
+   "to_node": 1013,
+   "edge_type": "alight",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 0.0,
+    "tts_md": 0.0,
+    "tts_m_mor": 0.0,
+    "tts_md_mor": 0.0,
+    "tts_m_rod": 0.0,
+    "tts_md_rod": 0.0
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "mixed:R:M1",
+   "to_layer": "bus",
+   "to_node": "mixed:R:M3",
+   "edge_type": "transit",
+   "weights": {
+    "length": 2581.326735,
+    "length_mor": 2581.326735,
+    "length_rod": null,
+    "tts_m": 400.0,
+    "tts_md": 400.0,
+    "tts_m_mor": 400.0,
+    "tts_md_mor": 400.0,
+    "tts_m_rod": null,
+    "tts_md_rod": null
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1010,
+   "to_layer": "bus",
+   "to_node": "mixed:R:M1",
+   "edge_type": "board",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": null,
+    "tts_m": 3600.0,
+    "tts_md": 3600.0,
+    "tts_m_mor": 1800.0,
+    "tts_md_mor": 1800.0,
+    "tts_m_rod": null,
+    "tts_md_rod": null
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "mixed:R:M1",
+   "to_layer": "walking",
+   "to_node": 1010,
+   "edge_type": "alight",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 0.0,
+    "tts_md": 0.0,
+    "tts_m_mor": 0.0,
+    "tts_md_mor": 0.0,
+    "tts_m_rod": 0.0,
+    "tts_md_rod": 0.0
+   }
+  },
+  {
+   "from_layer": "walking",
+   "from_node": 1013,
+   "to_layer": "bus",
+   "to_node": "mixed:R:M3",
+   "edge_type": "board",
+   "weights": {
+    "length": null,
+    "length_mor": null,
+    "length_rod": null,
+    "tts_m": null,
+    "tts_md": null,
+    "tts_m_mor": null,
+    "tts_md_mor": null,
+    "tts_m_rod": null,
+    "tts_md_rod": null
+   }
+  },
+  {
+   "from_layer": "bus",
+   "from_node": "mixed:R:M3",
+   "to_layer": "walking",
+   "to_node": 1013,
+   "edge_type": "alight",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 0.0,
+    "tts_md": 0.0,
+    "tts_m_mor": 0.0,
+    "tts_md_mor": 0.0,
+    "tts_m_rod": 0.0,
+    "tts_md_rod": 0.0
+   }
+  },
+  {
+   "from_layer": "driving",
+   "from_node": 1000,
+   "to_layer": "walking",
+   "to_node": 1000,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 300.0,
+    "tts_md": 300.0,
+    "tts_m_mor": 300.0,
+    "tts_md_mor": 300.0,
+    "tts_m_rod": 300.0,
+    "tts_md_rod": 300.0
+   }
+  },
+  {
+   "from_layer": "driving",
+   "from_node": 1001,
+   "to_layer": "walking",
+   "to_node": 1001,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 300.0,
+    "tts_md": 300.0,
+    "tts_m_mor": 300.0,
+    "tts_md_mor": 300.0,
+    "tts_m_rod": 300.0,
+    "tts_md_rod": 300.0
+   }
+  },
+  {
+   "from_layer": "driving",
+   "from_node": 1002,
+   "to_layer": "walking",
+   "to_node": 1002,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 300.0,
+    "tts_md": 300.0,
+    "tts_m_mor": 300.0,
+    "tts_md_mor": 300.0,
+    "tts_m_rod": 300.0,
+    "tts_md_rod": 300.0
+   }
+  },
+  {
+   "from_layer": "driving",
+   "from_node": 1003,
+   "to_layer": "walking",
+   "to_node": 1003,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 300.0,
+    "tts_md": 300.0,
+    "tts_m_mor": 300.0,
+    "tts_md_mor": 300.0,
+    "tts_m_rod": 300.0,
+    "tts_md_rod": 300.0
+   }
+  },
+  {
+   "from_layer": "driving",
+   "from_node": 1010,
+   "to_layer": "walking",
+   "to_node": 1010,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 300.0,
+    "tts_md": 300.0,
+    "tts_m_mor": 300.0,
+    "tts_md_mor": 300.0,
+    "tts_m_rod": 300.0,
+    "tts_md_rod": 300.0
+   }
+  },
+  {
+   "from_layer": "driving",
+   "from_node": 1011,
+   "to_layer": "walking",
+   "to_node": 1011,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 300.0,
+    "tts_md": 300.0,
+    "tts_m_mor": 300.0,
+    "tts_md_mor": 300.0,
+    "tts_m_rod": 300.0,
+    "tts_md_rod": 300.0
+   }
+  },
+  {
+   "from_layer": "driving",
+   "from_node": 1012,
+   "to_layer": "walking",
+   "to_node": 1012,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 300.0,
+    "tts_md": 300.0,
+    "tts_m_mor": 300.0,
+    "tts_md_mor": 300.0,
+    "tts_m_rod": 300.0,
+    "tts_md_rod": 300.0
+   }
+  },
+  {
+   "from_layer": "driving",
+   "from_node": 1013,
+   "to_layer": "walking",
+   "to_node": 1013,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 300.0,
+    "tts_md": 300.0,
+    "tts_m_mor": 300.0,
+    "tts_md_mor": 300.0,
+    "tts_m_rod": 300.0,
+    "tts_md_rod": 300.0
+   }
+  },
+  {
+   "from_layer": "bike",
+   "from_node": 1000,
+   "to_layer": "walking",
+   "to_node": 1000,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 60.0,
+    "tts_md": 60.0,
+    "tts_m_mor": 60.0,
+    "tts_md_mor": 60.0,
+    "tts_m_rod": 60.0,
+    "tts_md_rod": 60.0
+   }
+  },
+  {
+   "from_layer": "bike",
+   "from_node": 1001,
+   "to_layer": "walking",
+   "to_node": 1001,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 60.0,
+    "tts_md": 60.0,
+    "tts_m_mor": 60.0,
+    "tts_md_mor": 60.0,
+    "tts_m_rod": 60.0,
+    "tts_md_rod": 60.0
+   }
+  },
+  {
+   "from_layer": "bike",
+   "from_node": 1002,
+   "to_layer": "walking",
+   "to_node": 1002,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 60.0,
+    "tts_md": 60.0,
+    "tts_m_mor": 60.0,
+    "tts_md_mor": 60.0,
+    "tts_m_rod": 60.0,
+    "tts_md_rod": 60.0
+   }
+  },
+  {
+   "from_layer": "bike",
+   "from_node": 1003,
+   "to_layer": "walking",
+   "to_node": 1003,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 60.0,
+    "tts_md": 60.0,
+    "tts_m_mor": 60.0,
+    "tts_md_mor": 60.0,
+    "tts_m_rod": 60.0,
+    "tts_md_rod": 60.0
+   }
+  },
+  {
+   "from_layer": "bike",
+   "from_node": 1010,
+   "to_layer": "walking",
+   "to_node": 1010,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 60.0,
+    "tts_md": 60.0,
+    "tts_m_mor": 60.0,
+    "tts_md_mor": 60.0,
+    "tts_m_rod": 60.0,
+    "tts_md_rod": 60.0
+   }
+  },
+  {
+   "from_layer": "bike",
+   "from_node": 1011,
+   "to_layer": "walking",
+   "to_node": 1011,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 60.0,
+    "tts_md": 60.0,
+    "tts_m_mor": 60.0,
+    "tts_md_mor": 60.0,
+    "tts_m_rod": 60.0,
+    "tts_md_rod": 60.0
+   }
+  },
+  {
+   "from_layer": "bike",
+   "from_node": 1012,
+   "to_layer": "walking",
+   "to_node": 1012,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 60.0,
+    "tts_md": 60.0,
+    "tts_m_mor": 60.0,
+    "tts_md_mor": 60.0,
+    "tts_m_rod": 60.0,
+    "tts_md_rod": 60.0
+   }
+  },
+  {
+   "from_layer": "bike",
+   "from_node": 1013,
+   "to_layer": "walking",
+   "to_node": 1013,
+   "edge_type": "park",
+   "weights": {
+    "length": 0.0,
+    "length_mor": 0.0,
+    "length_rod": 0.0,
+    "tts_m": 60.0,
+    "tts_md": 60.0,
+    "tts_m_mor": 60.0,
+    "tts_md_mor": 60.0,
+    "tts_m_rod": 60.0,
+    "tts_md_rod": 60.0
+   }
+  }
+ ],
+ "gtfs_segments": [
+  {
+   "dataset": "bus_a",
+   "route_id": "1",
+   "from_node": "A1",
+   "to_node": "A2",
+   "length": 860.50384,
+   "len_src": "shape"
+  },
+  {
+   "dataset": "bus_a",
+   "route_id": "1",
+   "from_node": "A2",
+   "to_node": "A3",
+   "length": 968.332918,
+   "len_src": "shape"
+  },
+  {
+   "dataset": "bus_a",
+   "route_id": "1",
+   "from_node": "A3",
+   "to_node": "A4",
+   "length": 860.50384,
+   "len_src": "shape"
+  },
+  {
+   "dataset": "bus_a",
+   "route_id": "C",
+   "from_node": "A2",
+   "to_node": "A3",
+   "length": 860.50384,
+   "len_src": "shape"
+  },
+  {
+   "dataset": "bus_a",
+   "route_id": "C",
+   "from_node": "A3",
+   "to_node": "A5",
+   "length": 1030.059987,
+   "len_src": "shape"
+  },
+  {
+   "dataset": "bus_a",
+   "route_id": "C",
+   "from_node": "A5",
+   "to_node": "A2",
+   "length": 566.225023,
+   "len_src": "shape"
+  },
+  {
+   "dataset": "bus_a",
+   "route_id": "C",
+   "from_node": "A2",
+   "to_node": "A1",
+   "length": 860.50384,
+   "len_src": "shape"
+  },
+  {
+   "dataset": "bus_b",
+   "route_id": "1",
+   "from_node": "B1",
+   "to_node": "B2",
+   "length": 555.122566,
+   "len_src": "straight"
+  },
+  {
+   "dataset": "bus_b",
+   "route_id": "1",
+   "from_node": "B2",
+   "to_node": "B3",
+   "length": 860.442248,
+   "len_src": "straight"
+  },
+  {
+   "dataset": "bus_b",
+   "route_id": "1",
+   "from_node": "B3",
+   "to_node": "B4",
+   "length": 688.353799,
+   "len_src": "straight"
+  },
+  {
+   "dataset": "mixed",
+   "route_id": "M",
+   "from_node": "M1",
+   "to_node": "M2",
+   "length": 860.442248,
+   "len_src": "shape"
+  },
+  {
+   "dataset": "mixed",
+   "route_id": "M",
+   "from_node": "M2",
+   "to_node": "M3",
+   "length": 1720.884494,
+   "len_src": "shape"
+  },
+  {
+   "dataset": "mixed",
+   "route_id": "R",
+   "from_node": "M1",
+   "to_node": "M3",
+   "length": 2581.326735,
+   "len_src": "straight"
+  }
+ ],
+ "tolerance": {
+  "relative_metres": 0.005,
+  "absolute_seconds": 0.1
+ }
+}
