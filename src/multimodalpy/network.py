@@ -42,12 +42,13 @@ from ._boundaries import boundary_for_export, find_area
 from ._gtfs import download_gtfs
 from ._local_osm import OSMNetworkFileError, OSMSource, load_osm_network
 from ._nap import NAPAuthenticationError, missing_nap_key_message, resolve_nap_api_key
-from ._osm import OSM_NETWORK_TYPES, download_osm
+from ._osm import OSM_NETWORK_TYPES, _network_type, download_osm
 from ._overpass import OSMDownloadError
 from ._text import slugify
 from ._writers import (
     MANIFEST_FILE,
     _gtfs_to_graph_json,
+    _multimodal_to_graph_json,
     _osm_layers_to_graph_json,
     _write_layers,
     _write_matrices,
@@ -208,6 +209,9 @@ def download_network(
     connect_parts: bool = True,
     overpass_url: str | None = None,
     osm_timeout: float | None = None,
+    multimodal: bool = False,
+    parking_seconds: dict[str, float] | None = None,
+    max_access_m: float = 500.0,
 ) -> dict:
     """Download a study area's transport networks and write them to disk.
 
@@ -347,6 +351,28 @@ def download_network(
         Seconds to wait for each Overpass answer, also the time limit the
         server is asked to respect. Defaults to osmnx's 180 s; a large area
         may need more.
+    multimodal : bool
+        Also build the multimodal network: walking, bus, train, bike and
+        driving as one network, where stops are boarded and left on foot
+        (waiting half the time between departures of the line on boarding)
+        and a bike or car can be parked to go on foot. Written in
+        ``multimodal/`` in every format of ``formats``, and always as
+        ``multimodal/matrix.npz``, the file :func:`isochrones` and
+        :func:`shortest_path` use. Needs ``"walking"`` and ``"bus"`` or
+        ``"train"`` in ``modes``, and ``gtfs_service_date`` (the waiting
+        times come from one day's departures). Defaults to False. See the
+        "Multimodal network" section of DATA_SCHEMA.md.
+    parking_seconds : dict, optional
+        With ``multimodal``: the time, in seconds, it takes to park each
+        vehicle and walk away, ``{"driving": 300, "bike": 60}`` by
+        default (looking for a space and walking from it by car; locking it
+        by bike). Search times vary a lot between places and times of day:
+        give your own. Only the vehicles given change.
+    max_access_m : float
+        With ``multimodal``: the furthest a stop may be from the walking
+        network, in metres (500 by default). A stop further from every
+        walking node can't be boarded or left; they are listed in the
+        manifest and reported with a ``UserWarning``.
 
     Returns
     -------
@@ -404,6 +430,18 @@ def download_network(
             "gtfs_feeds needs 'bus' or 'train' in modes: only the feeds of the "
             "modes asked for are processed."
         )
+    # And what the multimodal network can't be built without.
+    multimodal_options = (
+        _multimodal_options(
+            street_modes=[_network_type(mode)[1] for mode in osm_modes],
+            transit_requested=bool(nap_modes),
+            service_date=service_date,
+            parking_seconds=parking_seconds,
+            max_access_m=max_access_m,
+        )
+        if multimodal
+        else None
+    )
 
     # Check the NAP key before downloading anything: otherwise a missing
     # key only shows up after the OSM step, which can take minutes.
@@ -538,6 +576,7 @@ def download_network(
         warn_no_gtfs=api_key is not None,
         feed_sources=feed_sources,
         skipped_datasets=skipped_datasets,
+        multimodal=multimodal_options,
     )
 
 
@@ -640,6 +679,9 @@ def build_network(
     gtfs_peak_periods: dict[str, tuple[int, int]] | None = None,
     gtfs_service_date: str | datetime.date | None = None,
     write_schedule: bool = False,
+    multimodal: bool = False,
+    parking_seconds: dict[str, float] | None = None,
+    max_access_m: float = 500.0,
 ) -> dict:
     """Build a study area's networks from files you already have.
 
@@ -684,6 +726,12 @@ def build_network(
     crs, formats, buffer_m, gtfs_hour_band_size, gtfs_hour_range, \
 gtfs_peak_periods, gtfs_service_date, write_schedule
         As in :func:`download_network`.
+    multimodal, parking_seconds, max_access_m
+        The multimodal network, as in :func:`download_network`. It needs a
+        walking network (in ``osm_networks`` or ``source_dir``), GTFS feeds
+        (in ``gtfs_feeds`` or the ``gtfs_zips/`` of ``source_dir``) and
+        ``gtfs_service_date``; without them, ``ValueError`` before anything
+        is read.
 
     Returns
     -------
@@ -743,6 +791,19 @@ gtfs_peak_periods, gtfs_service_date, write_schedule
                 "output_dir must be another folder than source_dir: building "
                 "into it would overwrite the files it reads."
             )
+    multimodal_options = None
+    if multimodal:
+        street_modes = list(own_osm)
+        if source is not None:
+            street_modes += _source_dir_osm_modes(source)
+        multimodal_options = _multimodal_options(
+            street_modes=street_modes,
+            transit_requested=bool(feed_sources)
+            or (source is not None and any((source / "gtfs_zips").glob("*.zip"))),
+            service_date=service_date,
+            parking_seconds=parking_seconds,
+            max_access_m=max_access_m,
+        )
 
     boundary = find_area(
         area_name,
@@ -844,7 +905,73 @@ gtfs_peak_periods, gtfs_service_date, write_schedule
         warn_no_gtfs=True,
         feed_sources=feed_sources,
         skipped_datasets=skipped_datasets,
+        multimodal=multimodal_options,
     )
+
+
+#: Folder of the multimodal network in the output.
+_MULTIMODAL_FOLDER = "multimodal"
+
+
+def _multimodal_options(**kwargs: Any) -> dict[str, Any]:
+    """Check the multimodal options before anything is processed."""
+    from . import _multimodal
+
+    parking = _multimodal.check_options(**kwargs)
+    return {"parking_seconds": parking, "max_access_m": float(kwargs["max_access_m"])}
+
+
+def _build_multimodal(
+    osm_results: dict[str, dict[str, Any]],
+    gtfs_results: dict[str, dict[str, Any]],
+    options: dict[str, Any],
+    *,
+    area_name: str,
+    peak_periods: dict[str, tuple[int, int]] | None,
+    hour_range: tuple[int, int] | None,
+    service_date: datetime.date | None,
+) -> tuple[Any, dict[str, Any]]:
+    """Build the multimodal network; return it (or None) and its manifest entry.
+
+    It is not built, with the reason, when the walking network could not be
+    obtained (a failed download). Without any bus or train layer (no feed
+    had trips in the area that day) it is built with the streets only.
+    """
+    from . import _multimodal
+
+    walking = osm_results.get("walking")
+    if walking is None or walking["edges"] is None or walking["edges"].empty:
+        return None, {
+            "written": False,
+            "reason": "there is no walking network (see failed_modes).",
+        }
+    network = _multimodal.build_multimodal_network(
+        osm_results,
+        gtfs_results,
+        peak_periods=peak_periods,
+        hour_range=hour_range,
+        parking_seconds=options["parking_seconds"],
+        max_access_m=options["max_access_m"],
+        meta={
+            "area": area_name,
+            "gtfs_service_date": None
+            if service_date is None
+            else service_date.isoformat(),
+        },
+    )
+    status: dict[str, Any] = {
+        "written": True,
+        "folder": _MULTIMODAL_FOLDER,
+        **network.summary,
+    }
+    if not any(network.summary["datasets"].values()):
+        warnings.warn(
+            "The multimodal network has no bus or train: no GTFS feed was "
+            "written (see gtfs_report). It holds the streets only.",
+            UserWarning,
+            stacklevel=4,
+        )
+    return network, status
 
 
 def _write_networks(
@@ -869,6 +996,7 @@ def _write_networks(
     warn_no_gtfs: bool,
     feed_sources: list[tuple[str | None, str]],
     skipped_datasets: dict[str, str],
+    multimodal: dict[str, Any] | None = None,
 ) -> dict:
     """Write the networks in every format, with the report and the manifest.
 
@@ -878,8 +1006,10 @@ def _write_networks(
     per OSM mode; ``{"nodes", "edges", "schedule", "mode"}`` per GTFS
     dataset), ``boundary`` the study area as :func:`find_area` returns it
     and ``manifest_head`` the manifest entries that depend on how the data
-    was obtained. Returns the manifest, also saved as ``manifest.json``.
-    The warnings point at the caller of the public function.
+    was obtained. ``multimodal`` (``{"parking_seconds", "max_access_m"}``,
+    or None) also builds and writes the multimodal network. Returns the
+    manifest, also saved as ``manifest.json``. The warnings point at the
+    caller of the public function.
     """
     import pandas as pd
 
@@ -937,6 +1067,25 @@ def _write_networks(
                     f"{gtfs_mode}/{dataset}/schedule"
                 )
 
+    # The multimodal network, from the layers above: written with them.
+    multimodal_network = None
+    multimodal_status: dict[str, Any] | None = None
+    if multimodal is not None:
+        multimodal_network, multimodal_status = _build_multimodal(
+            osm_results,
+            gtfs_results,
+            multimodal,
+            area_name=area_name,
+            peak_periods=gtfs_peak_periods,
+            hour_range=gtfs_hour_range,
+            service_date=service_date,
+        )
+    if multimodal_network is not None:
+        layers["multimodal_nodes"] = multimodal_network.nodes
+        layers["multimodal_edges"] = multimodal_network.edges
+        layer_paths["multimodal_nodes"] = "multimodal/nodes"
+        layer_paths["multimodal_edges"] = "multimodal/edges"
+
     # What happened to every NAP dataset, next to the layers: the copy the
     # NAP client writes in gtfs_zips/ is gone unless keep_gtfs_zips=True.
     gtfs_report_rows = _gtfs_report_rows(gtfs_report)
@@ -972,6 +1121,14 @@ def _write_networks(
                     gtfs_out["edges"],
                     output_dir / relative,
                     edge_columns=gtfs_edge_columns.get(dataset),
+                )
+                files_here.append(relative)
+            if multimodal_network is not None:
+                relative = f"{_MULTIMODAL_FOLDER}/graph.json"
+                _multimodal_to_graph_json(
+                    multimodal_network.nodes,
+                    multimodal_network.edges,
+                    output_dir / relative,
                 )
                 files_here.append(relative)
             files_here.extend(
@@ -1030,6 +1187,17 @@ def _write_networks(
             )
         written_by_format[file_type] = files_here
         written.extend(files_here)
+
+    # The multimodal matrix is written whatever the formats: it is what the
+    # analyses read.
+    if multimodal_network is not None:
+        from . import _matrix
+
+        relative = f"{_MULTIMODAL_FOLDER}/{_matrix.MATRIX_FILE}"
+        _matrix.write_matrix(multimodal_network.matrix, output_dir / relative)
+        written.append(relative)
+        if "matrix" in written_by_format:
+            written_by_format["matrix"].append(relative)
 
     area_row = boundary.iloc[0]
     from . import __version__
@@ -1116,6 +1284,28 @@ def _write_networks(
                 f"{manifest['gtfs_service_date']} and were not written: "
                 + "; ".join(no_service)
                 + ".",
+                UserWarning,
+                stacklevel=3,
+            )
+    if multimodal_status is not None:
+        manifest["multimodal"] = multimodal_status
+        missing = multimodal_status.get("stops_without_access") or []
+        if missing:
+            limit = multimodal_status["max_access_m"]
+            warnings.warn(
+                f"{len(missing)} stop(s) of the multimodal network have no "
+                f"walking access: no walking node within {limit:g} m, so they "
+                "can't be boarded or left: "
+                + ", ".join(missing[:10])
+                + (" ..." if len(missing) > 10 else "")
+                + ". See manifest['multimodal']['stops_without_access'].",
+                UserWarning,
+                stacklevel=3,
+            )
+        if not multimodal_status.get("written"):
+            warnings.warn(
+                "The multimodal network was not written: "
+                f"{multimodal_status['reason']}",
                 UserWarning,
                 stacklevel=3,
             )

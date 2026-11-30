@@ -25,6 +25,7 @@ from test_multimodal_spec import (
     _area,
     _close,
     _matrix_edges,
+    build,
 )
 
 
@@ -217,3 +218,85 @@ def test_check_options():
     ]:
         with pytest.raises(ValueError, match=message):
             _multimodal.check_options(**{**good, **change})
+
+
+# ---------------------------------------------------------------------------
+# Through build_network and download_network
+# ---------------------------------------------------------------------------
+def test_written_in_every_format(tmp_path):
+    from multimodalpy import read_graph
+    from multimodalpy._matrix import read_network_matrix
+
+    folder = tmp_path / "out"
+    manifest, _ = build(
+        folder,
+        formats=["geojson", "shapefile", "geopackage", "networkx"],
+        multimodal=True,
+    )
+    matrix = read_network_matrix(folder / "multimodal" / "matrix.npz")
+    for name in ("nodes", "edges"):
+        assert (folder / "multimodal" / f"{name}.geojson").exists()
+        assert (folder / "multimodal" / f"{name}.shp").exists()
+        assert f"toy.gpkg::multimodal_{name}" in manifest["files"]
+    graph = read_graph(folder / "multimodal" / "graph.json")
+    assert graph.number_of_nodes() == matrix.n_nodes
+    assert graph.number_of_edges() == matrix.n_edges
+    assert graph.nodes["bus/bus_a:1:A1"]["layer"] == "bus"
+    assert "multimodal/matrix.npz" in manifest["files"]
+    # Shapefile names fit in ten characters: every scenario column is there.
+    import geopandas as gpd
+
+    edges = gpd.read_file(folder / "multimodal" / "edges.shp")
+    assert set(SCENARIOS) <= set(edges.columns)
+
+
+def test_options_reach_the_manifest_and_the_matrix(tmp_path):
+    from multimodalpy._matrix import read_network_matrix
+
+    folder = tmp_path / "out"
+    manifest, _ = build(
+        folder,
+        formats="matrix",
+        multimodal=True,
+        parking_seconds={"driving": 120},
+        max_access_m=700,
+    )
+    entry = manifest["multimodal"]
+    assert entry["written"] is True
+    assert entry["parking_seconds"] == {"driving": 120.0, "bike": 60.0}
+    assert entry["stops_without_access"] == []  # B4 is 688 m away
+    matrix = read_network_matrix(folder / "multimodal" / "matrix.npz")
+    assert matrix.meta["parking_seconds"]["driving"] == 120.0
+    assert matrix.meta["gtfs_service_date"] == OPTIONS["gtfs_service_date"]
+    edges = _matrix_edges(matrix)
+    assert edges[("driving", "1000", "walking", "1000")]["weights"]["tts_m"] == 120.0
+    assert ("walking", "1013", "bus", "bus_b:1:B4") in edges
+
+
+def test_download_network_checks_the_options_before_downloading(monkeypatch, tmp_path):
+    from multimodalpy import network
+
+    def no_area(*args, **kwargs):
+        raise AssertionError("the study area was looked up")
+
+    monkeypatch.setattr(network, "find_area", no_area)
+    common = {"output_dir": tmp_path / "out", "multimodal": True, "api_key": "k"}
+    with pytest.raises(ValueError, match="walking"):
+        network.download_network(
+            "Toy", modes=["driving", "bus"], gtfs_service_date="2026-11-25", **common
+        )
+    with pytest.raises(ValueError, match="bus or train"):
+        network.download_network(
+            "Toy", modes=["walking"], gtfs_service_date="2026-11-25", **common
+        )
+    with pytest.raises(ValueError, match="gtfs_service_date"):
+        network.download_network("Toy", modes=["walking", "bus"], **common)
+    with pytest.raises(ValueError, match="not a vehicle"):
+        network.download_network(
+            "Toy",
+            modes=["walking", "bus"],
+            gtfs_service_date="2026-11-25",
+            parking_seconds={"bus": 10},
+            **common,
+        )
+    assert not (tmp_path / "out").exists()
