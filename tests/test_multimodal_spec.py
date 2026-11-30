@@ -47,9 +47,6 @@ OPTIONS: dict[str, Any] = {
     },
 }
 
-BRANCH_4 = pytest.mark.xfail(
-    strict=True, reason="branch 4: build the multimodal network"
-)
 BRANCH_5 = pytest.mark.xfail(strict=True, reason="branch 5: multimodal queries")
 
 
@@ -167,9 +164,26 @@ def _matrix_edges(matrix: Any) -> dict[tuple, dict[str, Any]]:
 
 
 def _single_mode_edges(folder: Path, mode: str) -> dict[tuple, dict[str, float]]:
-    matrix = read_network_matrix(folder / mode / "matrix.npz")
+    """(from, to) -> weights of a single-mode network of the build.
+
+    From its ``matrix.npz`` if the build wrote one, otherwise from its
+    edges layer, with the minimum of each weight per pair, as the matrix
+    keeps it.
+    """
+    path = folder / mode / "matrix.npz"
+    if path.exists():
+        matrix = read_network_matrix(path)
+        return {
+            (a, b): edge["weights"]
+            for (_, a, _, b), edge in _matrix_edges(matrix).items()
+        }
+    edges = gpd.read_file(folder / mode / "edges.geojson")
+    edges["from_node"] = edges["from_node"].astype(str)
+    edges["to_node"] = edges["to_node"].astype(str)
+    least = edges.groupby(["from_node", "to_node"])[["length", "tts"]].min()
     return {
-        (a, b): edge["weights"] for (_, a, _, b), edge in _matrix_edges(matrix).items()
+        pair: {"length": float(row["length"]), "tts": float(row["tts"])}
+        for pair, row in least.iterrows()
     }
 
 
@@ -306,9 +320,8 @@ def test_gtfs_edge_geometry_follows_the_shape(builds):
 
 
 # ---------------------------------------------------------------------------
-# Branch 4: the multimodal network
+# The multimodal network (branch 4)
 # ---------------------------------------------------------------------------
-@BRANCH_4
 def test_multimodal_network_is_written(builds):
     folder, manifest, _ = builds.multimodal()
     assert (folder / "multimodal" / "matrix.npz").exists()  # "matrix" not asked
@@ -317,7 +330,6 @@ def test_multimodal_network_is_written(builds):
     assert manifest["multimodal"]
 
 
-@BRANCH_4
 def test_layers_are_contiguous_in_the_model_order(builds):
     folder, _, _ = builds.multimodal()
     matrix = read_network_matrix(folder / "multimodal" / "matrix.npz")
@@ -337,7 +349,6 @@ def test_layers_are_contiguous_in_the_model_order(builds):
     assert set(matrix.weights) == set(SCENARIOS)
 
 
-@BRANCH_4
 def test_transit_nodes_are_stop_line_pairs_in_the_layer_of_their_line(builds):
     folder, _, _ = builds.multimodal()
     matrix = read_network_matrix(folder / "multimodal" / "matrix.npz")
@@ -348,7 +359,6 @@ def test_transit_nodes_are_stop_line_pairs_in_the_layer_of_their_line(builds):
     assert actual == expected
 
 
-@BRANCH_4
 def test_street_edges_are_those_of_the_single_mode_networks(builds):
     folder, _, _ = builds.multimodal()
     edges = _matrix_edges(read_network_matrix(folder / "multimodal" / "matrix.npz"))
@@ -365,7 +375,6 @@ def test_street_edges_are_those_of_the_single_mode_networks(builds):
                 assert value == pytest.approx(single[pair][source]), (mode, pair)
 
 
-@BRANCH_4
 def test_transit_and_coupling_edges_match_the_model(builds):
     folder, _, _ = builds.multimodal()
     edges = _matrix_edges(read_network_matrix(folder / "multimodal" / "matrix.npz"))
@@ -391,7 +400,6 @@ def test_transit_and_coupling_edges_match_the_model(builds):
             assert _close(scenario, actual, edge["weights"][scenario]), (key, scenario)
 
 
-@BRANCH_4
 def test_couplings_only_go_through_walking(builds):
     """No walking -> vehicle, bus <-> train or bike <-> driving edges; the
     matrix is block lower-triangular by vehicle group."""
@@ -409,7 +417,6 @@ def test_couplings_only_go_through_walking(builds):
         assert group[lb] <= group[la], (la, lb)
 
 
-@BRANCH_4
 def test_stops_without_walking_access_are_reported(builds):
     _, manifest, caught = builds.multimodal()
     (missing,) = EXPECTED["no_access"]
@@ -417,7 +424,6 @@ def test_stops_without_walking_access_are_reported(builds):
     assert missing["node_id"] in json.dumps(manifest)
 
 
-@BRANCH_4
 def test_infinite_weights_are_null_in_geojson(builds):
     folder, _, _ = builds.multimodal()
     edges = gpd.read_file(folder / "multimodal" / "edges.geojson")
@@ -428,7 +434,6 @@ def test_infinite_weights_are_null_in_geojson(builds):
     assert board[SCENARIOS].isna().all(axis=None)
 
 
-@BRANCH_4
 def test_multimodal_needs_a_walking_network(tmp_path):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(network, "find_area", lambda *args, **kwargs: _area())
@@ -442,7 +447,6 @@ def test_multimodal_needs_a_walking_network(tmp_path):
     assert not any(tmp_path.iterdir())  # refused before writing anything
 
 
-@BRANCH_4
 def test_multimodal_needs_a_service_date(tmp_path):
     options = {k: v for k, v in OPTIONS.items() if k != "gtfs_service_date"}
     with pytest.MonkeyPatch.context() as patch:

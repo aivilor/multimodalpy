@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The multimodal network: `download_network(multimodal=True)` and
+  `build_network(multimodal=True)` (command line: `--multimodal`) join walking,
+  bus, train, bike and driving into one network, written in `multimodal/` in
+  every format and always as `multimodal/matrix.npz`. Each stop of each line is
+  a node of the `bus` or `train` layer (by the line's own `route_type`, so
+  several feeds share a layer and mixed feeds are split line by line); stops are
+  boarded on foot from the nearest walking node within `max_access_m` (500 m),
+  paying the walk and half the headway of the line, and left on foot; a bike or
+  car can be parked at any node shared with the walking network
+  (`parking_seconds`, 300 s by car and 60 s by bike by default). Weights are
+  scenarios: `length` and the mean and median travel times, for the whole day
+  and each period. It needs a walking network, bus or train, and
+  `gtfs_service_date`. The manifest describes it under `multimodal`, with the
+  stops that have no walking access.
 - GTFS edges have a `length` in metres, measured along the trips' shape
   (`shapes.txt`) between the two stops, or in a straight line where the feed
   has no shape for the trip or a stop is more than 100 m from it; `len_src`

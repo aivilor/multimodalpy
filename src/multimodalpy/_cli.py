@@ -111,6 +111,59 @@ def _add_gtfs_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_multimodal_options(parser: argparse.ArgumentParser) -> None:
+    """Add the multimodal network and its options."""
+    parser.add_argument(
+        "--multimodal",
+        action="store_true",
+        help=(
+            "Also build the multimodal network (walking, bus, train, bike and "
+            "driving as one network), written in multimodal/. Needs walking, "
+            "bus or train, and --gtfs-service-date."
+        ),
+    )
+    parser.add_argument(
+        "--parking-seconds",
+        action="append",
+        metavar="MODE=SECONDS",
+        help=(
+            "With --multimodal: seconds to park a vehicle and walk away, e.g. "
+            "driving=420 (defaults: driving=300, bike=60). Repeat it for both."
+        ),
+    )
+    parser.add_argument(
+        "--max-access-m",
+        type=float,
+        default=500.0,
+        help=(
+            "With --multimodal: furthest a stop may be from the walking network, "
+            "in metres (default 500)."
+        ),
+    )
+
+
+def _multimodal_arguments(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> dict:
+    """Return the multimodal keyword arguments of download_network/build_network."""
+    parking: dict[str, float] = {}
+    for value in args.parking_seconds or []:
+        match = re.fullmatch(r"([\w-]+)=(\d+(?:\.\d+)?)", value.strip())
+        if not match:
+            parser.error(
+                "--parking-seconds: expected MODE=SECONDS, e.g. driving=420; "
+                f"got {value!r}"
+            )
+        parking[match.group(1)] = float(match.group(2))
+    if parking and not args.multimodal:
+        parser.error("--parking-seconds only applies with --multimodal")
+    return {
+        "multimodal": args.multimodal,
+        "parking_seconds": parking or None,
+        "max_access_m": args.max_access_m,
+    }
+
+
 def _gtfs_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -> dict:
     """Return the GTFS keyword arguments of download_network/build_network."""
     try:
@@ -196,6 +249,7 @@ def main(argv: list[str] | None = None) -> None:
             "--no-keep-gtfs-zips deletes them."
         ),
     )
+    _add_multimodal_options(parser)
     args = parser.parse_args(arguments)
     if not (args.area or args.area_code or args.boundaries):
         parser.error("give the study area: --area, --area-code or --boundaries")
@@ -218,6 +272,7 @@ def main(argv: list[str] | None = None) -> None:
         gtfs_feeds=gtfs_feeds or None,
         keep_gtfs_zips=args.keep_gtfs_zips,
         **_gtfs_arguments(parser, args),
+        **_multimodal_arguments(parser, args),
     )
     print(summary(manifest))
 
@@ -255,6 +310,7 @@ def _build(arguments: list[str]) -> None:
     _add_area_options(parser)
     _add_output_options(parser, what="clipping")
     _add_gtfs_options(parser)
+    _add_multimodal_options(parser)
     args = parser.parse_args(arguments)
     if not (args.area or args.area_code or args.boundaries):
         parser.error("give the study area: --area, --area-code or --boundaries")
@@ -280,6 +336,7 @@ def _build(arguments: list[str]) -> None:
         formats=args.formats,
         buffer_m=args.buffer_m,
         **_gtfs_arguments(parser, args),
+        **_multimodal_arguments(parser, args),
     )
     print(summary(manifest))
 
@@ -345,4 +402,21 @@ def summary(manifest: dict) -> str:
     ]
     if unused:
         lines.append(f"  GTFS not used: {', '.join(unused)} (see gtfs_report.csv)")
+    multimodal = manifest.get("multimodal")
+    if multimodal:
+        if multimodal.get("written"):
+            sizes = ", ".join(
+                f"{layer} {count}"
+                for layer, count in multimodal.get("layers", {}).items()
+                if count
+            )
+            lines.append(f"  multimodal: {multimodal['folder']}/ ({sizes} nodes)")
+            missing = multimodal.get("stops_without_access") or []
+            if missing:
+                lines.append(
+                    f"  multimodal: {len(missing)} stop(s) without walking access "
+                    "(see manifest.json)"
+                )
+        else:
+            lines.append(f"  multimodal not written: {multimodal.get('reason')}")
     return "\n".join(lines)

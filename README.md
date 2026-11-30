@@ -276,6 +276,7 @@ output/
 ├── driving/                 nodes  edges
 ├── bus/<dataset>/           nodes  edges  schedule.csv
 ├── train/<dataset>/         nodes  edges  schedule.csv
+├── multimodal/              nodes  edges  matrix.npz   with multimodal=True
 └── <area>.gpkg              only with formats="geopackage"
 ```
 
@@ -290,6 +291,31 @@ output/
 
 Every column, the travel-time model and how each value is computed are described
 in [DATA_SCHEMA.md](DATA_SCHEMA.md).
+
+### The multimodal network
+
+`multimodal=True` joins walking, bus, train, bike and driving into one network,
+in `multimodal/`: stops are boarded and left on foot (boarding waits half the
+time between departures of the line), transfers are walk → board, and a bike or
+car can be parked to go on foot. It needs walking, bus or train, and a
+`gtfs_service_date`, since the waiting times come from one day's departures:
+
+```python
+mmp.build_network(
+    osm_networks={"walking": "streets/walking.gpkg", "driving": "streets/driving.gpkg"},
+    gtfs_feeds={"emt": "feeds/emt.zip", "metro": "feeds/metro.zip"},
+    area_name="Valencia",
+    gtfs_service_date="2026-11-25",
+    multimodal=True,
+    parking_seconds={"driving": 420},   # 5 min by car and 1 min by bike by default
+    formats="geopackage",
+)
+```
+
+Every bus line of every feed goes to the `bus` layer and every rail line to
+`train`. The weights are scenarios: `length` and the mean and median travel
+times, for the whole day and each period of the day. See the
+[Multimodal network section of DATA_SCHEMA.md](DATA_SCHEMA.md#multimodal-network).
 
 ### Shortest paths: the matrix format
 
@@ -383,6 +409,9 @@ paths and is much faster.
 | `gtfs_hour_range` | `None` | Only keep trips leaving in an hour window, e.g. `(7, 9)`; it may cross midnight, `(22, 2)`. |
 | `gtfs_feeds` | `None` | GTFS feeds from outside the NAP, `{name: address}` (see "Bus and train feeds from outside the NAP"; local files go to `build_network()`). |
 | `gtfs_service_date` | `None` | Count only the trips that run on this day, e.g. `"2026-11-25"`, so trip counts are that day's frequencies. By default every trip of the feed counts once, whatever days it runs. |
+| `multimodal` | `False` | Also build the multimodal network (see "The multimodal network"). `--multimodal` in the CLI. |
+| `parking_seconds` | `{"driving": 300, "bike": 60}` | With `multimodal`: seconds to park each vehicle and walk away. |
+| `max_access_m` | `500` | With `multimodal`: furthest a stop may be from the walking network, in metres. |
 
 `download_network()` writes the files and returns a manifest (a dictionary
 listing them and what happened to every network), also saved as
