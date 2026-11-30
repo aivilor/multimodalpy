@@ -488,3 +488,79 @@ def test_supra_matrix_refuses_inconsistent_input():
         _matrix.build_supra_matrix(
             nodes, edges, weights={"length": "m"}, default_weight="length"
         )
+
+
+def test_single_mode_files_keep_format_version_1(tmp_path):
+    """Older multimodalpy (which reads up to version 1) still opens them."""
+    path = _matrix.write_matrix(_build(*_abc_tables()), tmp_path / "matrix.npz")
+    assert _matrix.read_network_matrix(path).meta["format_version"] == 1
+    assert _matrix.SINGLE_MODE_FORMAT_VERSION == 1
+    assert _matrix.FORMAT_VERSION == 2  # the highest version read
+
+
+def test_supra_matrix_file_round_trip(tmp_path):
+    matrix = _supra(*_supra_tables(), meta={"crs": "EPSG:4326"})
+    path = _matrix.write_matrix(matrix, tmp_path / "multimodal" / "matrix.npz")
+    loaded = _matrix.read_network_matrix(path)
+
+    np.testing.assert_array_equal(loaded.indptr, matrix.indptr)
+    np.testing.assert_array_equal(loaded.indices, matrix.indices)
+    np.testing.assert_array_equal(loaded.weights["tts"], matrix.weights["tts"])
+    np.testing.assert_array_equal(loaded.edge_type, matrix.edge_type)
+    pd.testing.assert_frame_equal(loaded.nodes, matrix.nodes, check_dtype=False)
+    assert loaded.meta == matrix.meta
+    assert _supra_edges(loaded) == _supra_edges(matrix)
+    # Any reader of the scipy layout still gets the default weight.
+    assert load_npz(path).shape == (5, 5)
+
+
+def test_multimodal_files_that_do_not_fit_together_are_rejected(tmp_path):
+    path = _matrix.write_matrix(_supra(*_supra_tables()), tmp_path / "matrix.npz")
+
+    with np.load(path) as data:
+        arrays = {key: data[key] for key in data.files}
+    short = dict(arrays, edge_type=arrays["edge_type"][:-1])
+    bad = tmp_path / "short.npz"
+    with bad.open("wb") as handle:
+        np.savez_compressed(handle, **short)
+    with pytest.raises(ValueError, match="edge types"):
+        _matrix.read_network_matrix(bad)
+
+    _rewrite_meta(
+        path,
+        layer_offsets={"walking": 0, "bus": 1, "train": 3, "bike": 3, "driving": 3},
+    )
+    with pytest.raises(ValueError, match="not all"):
+        _matrix.read_network_matrix(path)
+
+
+def test_the_multimodal_network_loads_from_its_folder(tmp_path):
+    from multimodalpy import read_matrix
+
+    matrix = _supra(*_supra_tables())
+    _matrix.write_matrix(matrix, tmp_path / "out" / "multimodal" / "matrix.npz")
+
+    for network, mode in [
+        (tmp_path / "out" / "multimodal", None),
+        (tmp_path / "out", "multimodal"),
+        (tmp_path / "out" / "multimodal" / "matrix.npz", None),
+    ]:
+        loaded = _matrix.load_network_matrix(network, mode=mode)
+        assert loaded.meta["mode"] == "multimodal"
+        assert loaded.edge_type is not None
+    data = read_matrix(tmp_path / "out" / "multimodal", weight="tts")
+    assert data.matrix.shape == (5, 5)
+    assert data.meta["layer_offsets"]["bus"] == 2
+
+
+def test_analyses_refuse_the_multimodal_network_for_now(tmp_path):
+    from multimodalpy.analysis import isochrones, shortest_path
+
+    path = _matrix.write_matrix(
+        _supra(*_supra_tables(), meta={"crs": "EPSG:4326"}),
+        tmp_path / "multimodal" / "matrix.npz",
+    )
+    with pytest.raises(NotImplementedError, match="multimodal"):
+        isochrones(path, (0.0, 0.0), 5)
+    with pytest.raises(NotImplementedError, match="multimodal"):
+        shortest_path(path, (0.0, 0.0), (1.0, 0.0), None)

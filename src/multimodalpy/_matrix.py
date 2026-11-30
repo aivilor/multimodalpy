@@ -34,9 +34,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: Version of the ``matrix.npz`` layout. A reader rejects files with a
-#: higher version instead of misreading them.
-FORMAT_VERSION = 1
+#: Highest version of the ``matrix.npz`` layout this multimodalpy reads. A
+#: file with a higher version is rejected instead of misread. Single-mode
+#: networks are still written as version 1 (older multimodalpy reads them);
+#: the multimodal network is version 2 (:data:`MULTIMODAL_FORMAT_VERSION`).
+FORMAT_VERSION = 2
+SINGLE_MODE_FORMAT_VERSION = 1
 
 #: Weights of the OSM networks and their units.
 OSM_WEIGHTS: dict[str, str] = {"tts": "s", "length": "m"}
@@ -324,7 +327,7 @@ def build_network_matrix(
     node_table = node_table[list(NODE_COLUMNS)]
 
     full_meta: dict[str, Any] = {
-        "format_version": FORMAT_VERSION,
+        "format_version": SINGLE_MODE_FORMAT_VERSION,
         "layer": layer,
         **dict(meta or {}),
         "weights": [{"name": name, "unit": unit} for name, unit in present.items()],
@@ -704,6 +707,9 @@ def write_matrix(matrix: NetworkMatrix, path: str | Path) -> Path:
 def read_network_matrix(path: str | Path) -> NetworkMatrix:
     """Read a ``matrix.npz`` written by :func:`write_matrix`.
 
+    Reads single-mode files (format version 1) and the multimodal network
+    (version 2, with ``edge_type`` and the layers in ``meta``).
+
     Raises
     ------
     ValueError
@@ -748,6 +754,10 @@ def read_network_matrix(path: str | Path) -> NetworkMatrix:
         for name, values in weights.items()
         if len(values) != len(indices)
     )
+    if edge_type is not None and len(edge_type) != len(indices):
+        problems.append(f"{len(edge_type)} edge types for {len(indices)} edges")
+    if "layer_offsets" in meta and len(nodes) == n_nodes:
+        problems.extend(_layer_problems(nodes["layer"].to_numpy(), meta))
     if problems:
         raise ValueError(f"{path} is inconsistent: {'; '.join(problems)}.")
     return NetworkMatrix(
@@ -760,6 +770,26 @@ def read_network_matrix(path: str | Path) -> NetworkMatrix:
     )
 
 
+def _layer_problems(layers: np.ndarray, meta: Mapping[str, Any]) -> list[str]:
+    """Where the rows of a multimodal file disagree with its layer offsets."""
+    offsets = meta["layer_offsets"]
+    problems = []
+    for i, layer in enumerate(MULTIMODAL_LAYERS):
+        if layer not in offsets:
+            problems.append(f"no offset for layer {layer}")
+            continue
+        start = int(offsets[layer])
+        end = next(
+            (int(offsets[nxt]) for nxt in MULTIMODAL_LAYERS[i + 1 :] if nxt in offsets),
+            len(layers),
+        )
+        if end < start or (layers[start:end] != layer).any():
+            problems.append(f"rows {start}-{end} are not all {layer}")
+        elif int((layers == layer).sum()) != end - start:
+            problems.append(f"layer {layer} is not contiguous")
+    return problems
+
+
 # ---------------------------------------------------------------------------
 # Loading a network from any output format
 # ---------------------------------------------------------------------------
@@ -767,6 +797,8 @@ def read_network_matrix(path: str | Path) -> NetworkMatrix:
 #: train layers are only loaded from ``matrix.npz`` for now.
 OSM_MODES = ("walking", "bike", "driving")
 GTFS_MODES = ("bus", "train")
+#: Folder of the multimodal network; only its ``matrix.npz`` is loaded.
+MULTIMODAL_MODE = "multimodal"
 
 MATRIX_FILE = "matrix.npz"
 GRAPH_FILE = "graph.json"
@@ -862,7 +894,11 @@ def _matrix_from_geopackage(path: Path, *, mode: str) -> NetworkMatrix | None:
 
 def _modes_in(root: Path) -> list[str]:
     """Network folders found in an output folder of ``download_network()``."""
-    found = [mode for mode in (*OSM_MODES, *GTFS_MODES) if (root / mode).is_dir()]
+    found = [
+        mode
+        for mode in (*OSM_MODES, *GTFS_MODES, MULTIMODAL_MODE)
+        if (root / mode).is_dir()
+    ]
     for gpkg in sorted(root.glob("*.gpkg")):
         import geopandas as gpd
 
@@ -883,7 +919,7 @@ def _resolve_folder(path: Path, mode: str | None) -> tuple[Path, Path, str]:
     """
     if mode is not None:
         mode = mode.strip().lower()
-    if path.name in (*OSM_MODES, *GTFS_MODES):
+    if path.name in (*OSM_MODES, *GTFS_MODES, MULTIMODAL_MODE):
         if mode is not None and mode != path.name:
             raise ValueError(
                 f"{path} is the '{path.name}' network, but mode='{mode}' was given."
@@ -974,7 +1010,8 @@ def load_network_matrix(network: Any, *, mode: str | None = None) -> NetworkMatr
 
     Every format other than ``matrix.npz`` is converted with the same
     builder as the matrix export, so the result is the same whatever the
-    format. Only ``matrix.npz`` is read for bus and train.
+    format. Only ``matrix.npz`` is read for bus, train and the multimodal
+    network (``output/multimodal`` or ``mode="multimodal"``).
 
     Raises
     ------

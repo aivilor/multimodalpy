@@ -25,14 +25,22 @@ CUTOFF_UNITS = {"s": ("min", 60.0), "m": ("m", 1.0)}
 # Network
 # ---------------------------------------------------------------------------
 def check_network_mode(matrix: NetworkMatrix, analysis: str) -> None:
-    """Reject bus and train networks until the multimodal network exists.
+    """Reject the networks the analyses can't use yet.
 
-    ``analysis`` names the calculation in the message (``"Isochrones"``).
+    Bus and train networks alone (no walking access, waits or transfers),
+    and the multimodal network until its queries exist (origins on each
+    layer, vehicles). ``analysis`` names the calculation in the message
+    (``"Isochrones"``).
     """
-    from .._matrix import GTFS_MODES
+    from .._matrix import GTFS_MODES, MULTIMODAL_MODE
 
     mode = matrix.meta.get("mode")
     layer = str(matrix.meta.get("layer") or "")
+    if mode == MULTIMODAL_MODE:
+        raise NotImplementedError(
+            f"{analysis} on the multimodal network are not available yet. Use a "
+            "walking, bike or driving network."
+        )
     if mode in GTFS_MODES or layer.split("/")[0] in GTFS_MODES:
         raise NotImplementedError(
             f"{analysis} for {mode or layer} networks are not available yet: a "
