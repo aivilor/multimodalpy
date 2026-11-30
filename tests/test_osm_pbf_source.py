@@ -198,3 +198,222 @@ def test_a_mode_without_streets_in_the_file_fails_alone(geofabrik):
     assert error.server == "download.geofabrik.de"
     assert not error.transient
     assert "driving network" in str(error)
+
+
+# ---------------------------------------------------------------------------
+# download_network and build_network
+# ---------------------------------------------------------------------------
+@pytest.fixture
+def study_area(monkeypatch):
+    """Make every area name the toy study area (``AREA``)."""
+    from multimodalpy import network
+
+    monkeypatch.setattr(network, "find_area", lambda *args, **kwargs: _boundary())
+
+
+def test_download_network_records_and_keeps_the_geofabrik_data(
+    geofabrik, study_area, tmp_path
+):
+    from multimodalpy import network
+
+    manifest = network.download_network(
+        "Test",
+        modes=["walking", "driving"],
+        output_dir=tmp_path / "out",
+        osm_source="geofabrik",
+        keep_osm_pbf=True,
+    )
+    assert manifest["osm_source"] == "geofabrik"
+    assert manifest["osm_extracts"] == [EXTRACT.as_dict()]
+    assert manifest["osm_data_date"] == TIMESTAMP
+    assert manifest["osm_pbf_file"] == "osm_pbf/test.osm.pbf"
+    assert (tmp_path / "out" / "osm_pbf" / "test.osm.pbf").exists()
+    assert (tmp_path / "out" / "walking" / "edges.geojson").exists()
+    assert (tmp_path / "out" / "driving" / "edges.geojson").exists()
+
+
+def test_download_network_keeps_no_pbf_by_default(geofabrik, study_area, tmp_path):
+    from multimodalpy import network
+
+    manifest = network.download_network(
+        "Test", modes=["walking"], output_dir=tmp_path, osm_source="geofabrik"
+    )
+    assert "osm_pbf_file" not in manifest
+    assert not (tmp_path / "osm_pbf").exists()
+
+
+def test_download_network_records_the_overpass_server(server, study_area, tmp_path):
+    from multimodalpy import network
+
+    manifest = network.download_network(
+        "Test", modes=["walking"], output_dir=tmp_path, osm_source="overpass"
+    )
+    assert manifest["osm_source"] == "overpass"
+    assert manifest["overpass_server"] == "overpass-api.de"
+    assert "osm_extracts" not in manifest
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"osm_source": "bbbike"}, "osm_source"),
+        ({"osm_source": "overpass", "keep_osm_pbf": True}, "keep_osm_pbf"),
+    ],
+)
+def test_download_network_refuses_wrong_osm_options_first(
+    monkeypatch, tmp_path, options, message
+):
+    from multimodalpy import network
+
+    monkeypatch.setattr(network, "find_area", lambda *a, **k: pytest.fail())
+    with pytest.raises(ValueError, match=message):
+        network.download_network(
+            "Test", modes=["walking"], output_dir=tmp_path / "out", **options
+        )
+    assert not (tmp_path / "out").exists()
+
+
+def test_build_network_builds_the_networks_of_a_pbf_file(study_area, tmp_path):
+    from multimodalpy import network
+
+    path = write_pbf(tmp_path / "region.osm.pbf")
+    manifest = network.build_network(
+        osm_pbf=path,
+        pbf_modes=["walking", "coche"],
+        area_name="Test",
+        output_dir=tmp_path / "out",
+        formats=["geojson", "matrix"],
+    )
+    assert manifest["built_with"] == "build_network"
+    assert manifest["osm_modes"] == ["walking", "driving"]
+    assert manifest["osm_networks"] == {"walking": str(path), "driving": str(path)}
+    assert manifest["osm_source"] == "pbf"
+    assert manifest["osm_pbf"] == str(path)
+    assert manifest["osm_data_date"] == TIMESTAMP
+    for mode in ("walking", "driving"):
+        assert (tmp_path / "out" / mode / "edges.geojson").exists()
+        assert (tmp_path / "out" / mode / "matrix.npz").exists()
+
+
+def test_build_network_gives_the_networks_a_download_gives(
+    geofabrik, study_area, tmp_path
+):
+    import geopandas as gpd
+
+    from multimodalpy import network
+
+    network.download_network(
+        "Test",
+        modes=["bike"],
+        output_dir=tmp_path / "download",
+        osm_source="geofabrik",
+        keep_osm_pbf=True,
+    )
+    network.build_network(
+        osm_pbf=tmp_path / "download" / "osm_pbf" / "test.osm.pbf",
+        pbf_modes=["bike"],
+        area_name="Test",
+        output_dir=tmp_path / "build",
+    )
+    for layer in ("nodes", "edges"):
+        downloaded = gpd.read_file(tmp_path / "download" / "bike" / f"{layer}.geojson")
+        built = gpd.read_file(tmp_path / "build" / "bike" / f"{layer}.geojson")
+        pd.testing.assert_frame_equal(built, downloaded)
+
+
+def test_own_networks_win_over_the_pbf_file(study_area, tmp_path):
+    from multimodalpy import network
+
+    path = write_pbf(tmp_path / "region.osm.pbf")
+    network.build_network(osm_pbf=path, area_name="Test", output_dir=tmp_path / "first")
+    manifest = network.build_network(
+        {"walking": tmp_path / "first" / "walking"},
+        osm_pbf=path,
+        pbf_modes=["walking", "bike"],
+        area_name="Test",
+        output_dir=tmp_path / "second",
+    )
+    assert manifest["osm_networks"] == {
+        "bike": str(path),
+        "walking": str(tmp_path / "first" / "walking"),
+    }
+
+
+def test_build_network_checks_the_pbf_options_first(monkeypatch, tmp_path):
+    from multimodalpy import network
+
+    monkeypatch.setattr(network, "find_area", lambda *a, **k: pytest.fail())
+    with pytest.raises(FileNotFoundError, match="missing.osm.pbf"):
+        network.build_network(
+            osm_pbf=tmp_path / "missing.osm.pbf", area_name="Test", output_dir=tmp_path
+        )
+    path = write_pbf(tmp_path / "region.osm.pbf")
+    with pytest.raises(ValueError, match="Unknown OSM mode"):
+        network.build_network(
+            osm_pbf=path, pbf_modes=["bus"], area_name="Test", output_dir=tmp_path
+        )
+
+
+# ---------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------
+def test_cli_passes_the_osm_source(monkeypatch):
+    from multimodalpy import _cli, network
+
+    called: list = []
+    monkeypatch.setattr(
+        network, "download_network", lambda **kwargs: called.append(kwargs) or {}
+    )
+    _cli.main(["--area", "Valencia", "--osm-source", "geofabrik", "--keep-osm-pbf"])
+    assert called[0]["osm_source"] == "geofabrik"
+    assert called[0]["keep_osm_pbf"] is True
+    _cli.main(["--area", "Valencia", "--osm-source", "overpass"])
+    assert called[1]["osm_source"] == "overpass"
+    assert called[1]["keep_osm_pbf"] is False
+
+
+def test_cli_build_passes_the_pbf_file(monkeypatch):
+    from multimodalpy import _cli, network
+
+    received: dict = {}
+
+    def fake_build(osm_networks, gtfs_feeds, **kwargs):
+        received.update(kwargs)
+        return {}
+
+    monkeypatch.setattr(network, "build_network", fake_build)
+    _cli.main(
+        ["build", "--area", "Valencia", "--osm-pbf", "spain.osm.pbf",
+         "--pbf-modes", "walking", "driving", "--no-connect-parts"]
+    )  # fmt: skip
+    assert received["osm_pbf"] == "spain.osm.pbf"
+    assert received["pbf_modes"] == ["walking", "driving"]
+    assert received["connect_parts"] is False
+
+
+@pytest.mark.parametrize(
+    ("manifest", "line"),
+    [
+        (
+            {
+                "osm_source": "geofabrik",
+                "osm_extracts": [EXTRACT.as_dict()],
+                "osm_data_date": TIMESTAMP,
+            },
+            "  streets from: Geofabrik (valencia), data of 2026-11-29",
+        ),
+        (
+            {"osm_source": "pbf", "osm_pbf": "/data/spain.osm.pbf"},
+            "  streets from: spain.osm.pbf",
+        ),
+        (
+            {"osm_source": "overpass", "overpass_server": "overpass-api.de"},
+            "  streets from: Overpass (overpass-api.de)",
+        ),
+    ],
+)
+def test_the_summary_says_where_the_streets_came_from(manifest, line):
+    from multimodalpy import _cli
+
+    text = _cli.summary({"output_dir": "out", "osm_modes": ["walking"], **manifest})
+    assert line in text.splitlines()
