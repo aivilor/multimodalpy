@@ -108,6 +108,8 @@ wait is overestimated where several lines serve the same stops. Periods are
 separate scenarios (a trip does not move from one into the next), street speeds
 are static, and parking takes the same time everywhere in the area.
 
-The [Data schema](data-schema.md#multimodal-network) describes every column and
-file, and the [multimodal network matrix](data-schema.md#multimodal-network-matrix)
-its storage.
+[The model](multimodal-model.md) states all this formally, with the literature
+behind each choice. The [Data schema](data-schema.md#multimodal-network)
+describes every column and file, and the
+[multimodal network matrix](data-schema.md#multimodal-network-matrix) its
+storage.

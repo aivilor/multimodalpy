@@ -37,6 +37,12 @@ for the development setup and the process, and the
 The [Internals Reference](internals-reference.md) documents the private
 modules.
 
+## Literature
+
+The literature behind the multimodal network (multilayer networks, transfer
+and parking links, waiting times) is listed with
+[the model](user-guide/multimodal-model.md#literature).
+
 ## Related software
 
 multimodalpy builds on [osmnx](https://osmnx.readthedocs.io) (street networks),

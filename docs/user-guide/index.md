@@ -9,6 +9,7 @@ file.
 :maxdepth: 2
 
 multimodal-network
+multimodal-model
 study-area
 data-sources
 analysis
