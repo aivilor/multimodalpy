@@ -9,8 +9,8 @@ not written yet are marked ``xfail(strict=True)`` with the branch that makes
 them pass: each branch removes the marks of the tests it makes pass (with
 ``strict``, a test that passes while still marked fails the run).
 
-The query API used here (scenario names as ``weight``, ``vehicles``) is a
-proposal; branch 5 fixes it and adapts these tests if it changes.
+The queries take the scenario as ``weight`` and start and end on foot; a
+vehicle at the origin or parked elsewhere is given with ``vehicles``.
 """
 
 from __future__ import annotations
@@ -471,7 +471,6 @@ PAIRS = [
 ]
 
 
-@BRANCH_5
 @pytest.mark.parametrize(
     "scenario", ["tts_m_mor", "tts_md_mor", "tts_m_rod", "tts_m", "length"]
 )
@@ -496,7 +495,6 @@ def test_shortest_paths_on_foot_and_by_transit(builds, scenario):
             assert result["time_min"].iloc[0] * 60 == pytest.approx(expected, abs=TOL_S)
 
 
-@BRANCH_5
 def test_the_metro_is_faster_than_walking(builds):
     """The worked example of the README: 1010 -> 1013 in the morning."""
     from multimodalpy.analysis import shortest_path
@@ -553,7 +551,6 @@ def test_a_car_parked_elsewhere(builds):
         )
 
 
-@BRANCH_5
 def test_isochrone_reaches_further_by_metro(builds):
     """From 1010, 9 minutes in the morning reach 1013 by metro (8 min) but
     not 1003 (about 14.7 min)."""

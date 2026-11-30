@@ -16,7 +16,10 @@ if TYPE_CHECKING:
 from ._common import (
     check_network_mode,
     cutoff_values,
+    layer_mask,
     metric_transformer,
+    point_layer,
+    resolve_weight,
     snap_points,
     travel_costs,
     weight_unit,
@@ -114,7 +117,7 @@ def isochrones(
     cutoffs: float | Sequence[float],
     *,
     mode: str | None = None,
-    weight: str = "tts",
+    weight: str | None = None,
     method: str = "edges",
     merge_origins: bool = False,
     max_snap_distance: float = 250.0,
@@ -130,7 +133,8 @@ def isochrones(
 
         - the output folder of :func:`multimodalpy.download_network` together
           with ``mode`` (e.g. ``"output"``, ``mode="walking"``);
-        - a network folder (``"output/walking"``);
+        - a network folder (``"output/walking"``), or the multimodal
+          network's (``"output/multimodal"``, or ``mode="multimodal"``);
         - a ``matrix.npz``, ``graph.json`` or ``.gpkg`` file (the GeoPackage
           needs ``mode``);
         - the result of :func:`multimodalpy.read_matrix` or
@@ -144,16 +148,21 @@ def isochrones(
         coordinate, as a tuple of two numbers or a shapely ``Point`` in the
         network's CRS, starts from the nearest node (see
         ``max_snap_distance``). Pass a list for several origins; a tuple of
-        two numbers is always read as one coordinate.
+        two numbers is always read as one coordinate. On the multimodal
+        network, trips start on foot: from a node of the walking layer.
     cutoffs : float or list of float
-        Travel budgets: in **minutes** with ``weight="tts"`` and in
-        **metres** with ``weight="length"`` (isodistances). One polygon is
-        returned per cutoff.
+        Travel budgets: in **minutes** with a travel time (``"tts"``,
+        ``"tts_m_mor"``...) and in **metres** with a length (``"length"``,
+        isodistances). One polygon is returned per cutoff.
     mode : str, optional
         ``"walking"``, ``"bike"`` or ``"driving"``. Needed when ``network`` is
         an output folder holding several networks, or a GeoPackage.
-    weight : str
-        ``"tts"`` (travel time, the default) or ``"length"`` (distance).
+    weight : str, optional
+        What is travelled: ``"tts"`` (travel time, the default) or
+        ``"length"`` (distance). On the multimodal network, a scenario:
+        ``"tts_m"`` (mean travel time over the day, the default),
+        ``"tts_md"`` (median), ``"tts_m_<period>"``, ``"tts_md_<period>"``,
+        ``"length"`` or ``"length_<period>"`` (see DATA_SCHEMA.md).
     method : {"edges", "hull"}
         How the reachable area is drawn:
 
@@ -188,7 +197,8 @@ def isochrones(
         - ``origin``: the ``node_id`` the origin started from (with
           ``merge_origins=True``, every origin's ``node_id`` joined by ``;``);
         - ``cutoff`` and ``unit`` (``"min"`` or ``"m"``);
-        - ``n_nodes``: network nodes reached within the cutoff;
+        - ``n_nodes``: network nodes reached within the cutoff (on the
+          multimodal network, walking nodes);
         - ``geometry``: the reachable area. The polygons of one origin are
           nested: each one contains those of the smaller cutoffs (up to
           floating-point rounding).
@@ -199,7 +209,7 @@ def isochrones(
         For invalid arguments, an unknown ``node_id``, or a coordinate
         further than ``max_snap_distance`` from the network.
     NotImplementedError
-        For bus and train networks, which need the multimodal network.
+        For a bus or train network alone: use the multimodal network.
     FileNotFoundError
         If no network is found at the given path.
 
@@ -220,10 +230,12 @@ def isochrones(
     measured in metres: in the network's CRS if it is projected in metres,
     otherwise in its UTM zone.
 
-    Only walking, bike and driving networks are supported. A bus or train
-    network alone has no walking access, waiting times or transfers, so its
-    isochrones would be misleading; they will come with the multimodal
-    network.
+    On the multimodal network, the trip starts on foot and may board and
+    leave buses and trains (waiting half the time between departures of the
+    line) on the way; the area drawn is the walking network reached, by any
+    means, and stops and lines are not drawn. A bus or train network alone
+    has no walking access, waiting times or transfers, so its isochrones
+    would be misleading: it is refused.
 
     Examples
     --------
@@ -238,6 +250,13 @@ def isochrones(
 
     >>> isochrones(  # doctest: +SKIP
     ...     "output/bike", origins=[1234, 5678], cutoffs=10, merge_origins=True
+    ... )
+
+    On foot and by public transport, in the morning period:
+
+    >>> isochrones(  # doctest: +SKIP
+    ...     "output/multimodal", origins=(-0.3763, 39.4699), cutoffs=[15, 30],
+    ...     weight="tts_m_mor",
     ... )
     """
     import geopandas as gpd
@@ -259,9 +278,13 @@ def isochrones(
 
     matrix = load_network_matrix(network, mode=mode)
     check_network_mode(matrix, "Isochrones")
+    weight = resolve_weight(matrix, weight)
     unit = weight_unit(matrix, weight)
     given, limits, label = cutoff_values(cutoffs, unit)
-    rows = snap_points(matrix, origins, max_snap_distance)
+    # On the multimodal network, trips start on foot and the area drawn is
+    # the walking network reached (by any means).
+    layer = point_layer(matrix)
+    rows = snap_points(matrix, origins, max_snap_distance, layer=layer)
     costs = travel_costs(matrix, weight, rows, limits[-1], merge_origins=merge_origins)
 
     transformer, metric_crs = metric_transformer(matrix)
@@ -271,6 +294,11 @@ def isochrones(
     sources = np.repeat(np.arange(matrix.n_nodes), np.diff(matrix.indptr))
     targets = np.asarray(matrix.indices)
     edge_weights = matrix.weights[weight]
+    drawn = layer_mask(matrix, layer)
+    if layer is not None:
+        on_layer = drawn[sources] & drawn[targets]
+        sources, targets = sources[on_layer], targets[on_layer]
+        edge_weights = edge_weights[on_layer]
 
     ids = matrix.nodes["node_id"].tolist()
     if merge_origins:
@@ -282,7 +310,7 @@ def isochrones(
     for origin, origin_costs in zip(labels, costs, strict=True):
         previous = None
         for cutoff, limit in zip(given, limits, strict=True):
-            reached_mask = origin_costs <= limit
+            reached_mask = (origin_costs <= limit) & drawn
             reached = xy[reached_mask]
             start, end = _reached_segments(
                 origin_costs, limit, sources, targets, edge_weights, xy

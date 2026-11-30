@@ -551,16 +551,3 @@ def test_the_multimodal_network_loads_from_its_folder(tmp_path):
     data = read_matrix(tmp_path / "out" / "multimodal", weight="tts")
     assert data.matrix.shape == (5, 5)
     assert data.meta["layer_offsets"]["bus"] == 2
-
-
-def test_analyses_refuse_the_multimodal_network_for_now(tmp_path):
-    from multimodalpy.analysis import isochrones, shortest_path
-
-    path = _matrix.write_matrix(
-        _supra(*_supra_tables(), meta={"crs": "EPSG:4326"}),
-        tmp_path / "multimodal" / "matrix.npz",
-    )
-    with pytest.raises(NotImplementedError, match="multimodal"):
-        isochrones(path, (0.0, 0.0), 5)
-    with pytest.raises(NotImplementedError, match="multimodal"):
-        shortest_path(path, (0.0, 0.0), (1.0, 0.0), None)

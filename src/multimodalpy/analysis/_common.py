@@ -25,34 +25,58 @@ CUTOFF_UNITS = {"s": ("min", 60.0), "m": ("m", 1.0)}
 # Network
 # ---------------------------------------------------------------------------
 def check_network_mode(matrix: NetworkMatrix, analysis: str) -> None:
-    """Reject the networks the analyses can't use yet.
+    """Reject the networks the analyses can't use: bus and train alone.
 
-    Bus and train networks alone (no walking access, waits or transfers),
-    and the multimodal network until its queries exist (origins on each
-    layer, vehicles). ``analysis`` names the calculation in the message
-    (``"Isochrones"``).
+    A bus or train network alone has no walking access, waits or
+    transfers; the multimodal network has them. ``analysis`` names the
+    calculation in the message (``"Isochrones"``).
     """
-    from .._matrix import GTFS_MODES, MULTIMODAL_MODE
+    from .._matrix import GTFS_MODES
 
     mode = matrix.meta.get("mode")
     layer = str(matrix.meta.get("layer") or "")
-    if mode == MULTIMODAL_MODE:
-        raise NotImplementedError(
-            f"{analysis} on the multimodal network are not available yet. Use a "
-            "walking, bike or driving network."
-        )
     if mode in GTFS_MODES or layer.split("/")[0] in GTFS_MODES:
         raise NotImplementedError(
-            f"{analysis} for {mode or layer} networks are not available yet: a "
-            "bus or train network alone has no walking access, waiting times or "
-            "transfers. They will come with the multimodal network. Use a "
+            f"{analysis} for {mode or layer} networks alone are not available: a "
+            "bus or train network has no walking access, waiting times or "
+            "transfers. Use the multimodal network (multimodal=True), or a "
             "walking, bike or driving network."
         )
+
+
+def is_multimodal(matrix: NetworkMatrix) -> bool:
+    """Tell whether ``matrix`` is a multimodal network."""
+    from .._matrix import MULTIMODAL_MODE
+
+    return matrix.meta.get("mode") == MULTIMODAL_MODE
+
+
+#: Layer of the multimodal network where every trip starts and ends: on foot.
+WALKING_LAYER = "walking"
+
+
+def point_layer(matrix: NetworkMatrix) -> str | None:
+    """Layer origins and destinations snap to: walking on a multimodal network."""
+    return WALKING_LAYER if is_multimodal(matrix) else None
+
+
+def layer_mask(matrix: NetworkMatrix, layer: str | None) -> np.ndarray:
+    """Rows of ``layer`` (every row with ``None``)."""
+    import numpy as np
+
+    if layer is None:
+        return np.ones(matrix.n_nodes, dtype=bool)
+    return (matrix.nodes["layer"].astype(str) == layer).to_numpy()
 
 
 # ---------------------------------------------------------------------------
 # Weights and cutoffs
 # ---------------------------------------------------------------------------
+def resolve_weight(matrix: NetworkMatrix, weight: str | None) -> str:
+    """``weight``, or the network's default (``tts``; ``tts_m`` if multimodal)."""
+    return matrix.default_weight if weight is None else weight
+
+
 def weight_unit(matrix: NetworkMatrix, weight: str) -> str:
     """Return the unit of ``weight`` (``"s"`` or ``"m"``) from the metadata."""
     if weight not in matrix.weights:
@@ -60,13 +84,42 @@ def weight_unit(matrix: NetworkMatrix, weight: str) -> str:
             f"Weight '{weight}' is not in this network. "
             f"Available: {', '.join(sorted(matrix.weights))}"
         )
-    units = {
-        entry["name"]: entry.get("unit") for entry in matrix.meta.get("weights", [])
-    }
-    unit = units.get(weight) or {"tts": "s", "length": "m"}.get(weight)
+    unit = _units(matrix).get(weight) or {"tts": "s", "length": "m"}.get(weight)
     if unit not in CUTOFF_UNITS:
         raise ValueError(f"Weight '{weight}' has no time or distance unit.")
     return unit
+
+
+def _units(matrix: NetworkMatrix) -> dict[str, str | None]:
+    """Return the unit of each weight, as the metadata gives it."""
+    return {
+        entry["name"]: entry.get("unit") for entry in matrix.meta.get("weights", [])
+    }
+
+
+def measure_weights(matrix: NetworkMatrix, weight: str) -> dict[str, str | None]:
+    """Return the weights that give a path's travel time and length.
+
+    ``{"time": ..., "length": ...}``, ``None`` where the network lacks one.
+    On a single-mode network, ``tts`` and ``length``. On the multimodal
+    network, the time and length of the same period as ``weight``:
+    ``tts_md_mor`` (the median morning time) goes with ``length_mor``, and
+    ``length_mor`` with ``tts_m_mor`` (the mean); ``tts_m`` and ``length``
+    for the whole day.
+    """
+    if not is_multimodal(matrix):
+        names = {"time": "tts", "length": "length"}
+    else:
+        parts = weight.split("_")
+        if parts[0] == "length":
+            period = parts[1:]
+            names = {"time": "_".join(["tts", "m", *period]), "length": weight}
+        else:
+            period = parts[2:]
+            names = {"time": weight, "length": "_".join(["length", *period])}
+    return {
+        key: name if name in matrix.weights else None for key, name in names.items()
+    }
 
 
 def cutoff_values(
@@ -161,6 +214,7 @@ def snap_points(
     max_snap_distance: float,
     *,
     role: str = "origin",
+    layer: str | None = None,
 ) -> np.ndarray:
     """Matrix rows of the points (origins or destinations).
 
@@ -169,26 +223,37 @@ def snap_points(
     that ``role``: with outgoing edges for an origin, with incoming edges
     for a destination. If that node is further than ``max_snap_distance``
     metres, it is an error rather than a silent start from (or arrival at)
-    a distant point.
+    a distant point. With ``layer``, only that layer's nodes count, and a
+    ``node_id`` is matched as text (the same street node is in several
+    layers of the multimodal network).
     """
     import numpy as np
     import pandas as pd
     from scipy.spatial import cKDTree
 
     label = role.capitalize()
+    where = "the network" if layer is None else f"the {layer} layer"
     items = point_list(points, role)
     rows = np.empty(len(items), dtype=np.int64)
-    ids = pd.Index(matrix.nodes["node_id"])
+    in_layer = layer_mask(matrix, layer)
+    if not in_layer.any():
+        raise ValueError(f"The network has no {layer} layer.")
+    if layer is None:
+        layer_rows = np.arange(matrix.n_nodes)
+        ids = pd.Index(matrix.nodes["node_id"])
+    else:
+        layer_rows = np.flatnonzero(in_layer)
+        ids = pd.Index(matrix.nodes["node_id"].astype(str).to_numpy()[layer_rows])
 
     coordinates = [i for i, item in enumerate(items) if is_coordinate(item)]
     is_point = set(coordinates)  # a set: thousands of points stay fast
     for i, item in enumerate(items):
         if i in is_point:
             continue
-        position = ids.get_indexer([item])[0]
+        position = ids.get_indexer([item if layer is None else str(item)])[0]
         if position < 0:
-            raise ValueError(f"{label} node_id {item!r} is not in the network.")
-        rows[i] = position
+            raise ValueError(f"{label} node_id {item!r} is not in {where}.")
+        rows[i] = layer_rows[position]
 
     if coordinates:
         transformer, _ = metric_transformer(matrix)
@@ -197,9 +262,13 @@ def snap_points(
         else:
             degree = np.diff(matrix.indptr)
         xy = matrix.nodes[["x", "y"]].to_numpy(dtype=float)
-        candidates = np.flatnonzero((degree > 0) & np.isfinite(xy).all(axis=1))
+        candidates = np.flatnonzero(
+            (degree > 0) & np.isfinite(xy).all(axis=1) & in_layer
+        )
         if candidates.size == 0:
-            raise ValueError(f"The network has no nodes with edges for a {role}.")
+            raise ValueError(
+                f"{where.capitalize()} has no nodes with edges for a {role}."
+            )
         node_x, node_y = transformer.transform(xy[candidates, 0], xy[candidates, 1])
         tree = cKDTree(np.column_stack([node_x, node_y]))
         for i in coordinates:
@@ -209,8 +278,9 @@ def snap_points(
             distance, nearest = tree.query(point)
             if distance > max_snap_distance:
                 raise ValueError(
-                    f"{label} {x, y} is {distance:.0f} m from the nearest network "
-                    f"node, more than max_snap_distance={max_snap_distance:g} m. "
+                    f"{label} {x, y} is {distance:.0f} m from the nearest "
+                    f"{'network' if layer is None else layer} node, more than "
+                    f"max_snap_distance={max_snap_distance:g} m. "
                     "Check that the coordinates are in the network's CRS "
                     f"({matrix.meta.get('crs')})."
                 )
