@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-30
+
+The multimodal network: walking, bus, train, cycling and driving as the layers
+of one network, with isochrones and shortest paths on it, for a study area
+anywhere. Three changes need attention when upgrading: the street networks
+come from Geofabrik by default (`osm_source="overpass"` for the previous
+behaviour), `find_area()` no longer raises for an area outside Spain, and
+`weight` in the analyses defaults to the network's own default weight.
+
 ### Added
 - The multimodal network: `download_network(multimodal=True)` and
   `build_network(multimodal=True)` (command line: `--multimodal`) join walking,
@@ -90,6 +99,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The geometry of a GTFS edge follows the trips' shape between its two stops
   when the feed has shapes, instead of a straight line. Which edges are kept in
   the study area does not change: it is still decided on the straight segment.
+
+- The documentation is reorganised on Read the Docs: Installation, Getting
+  Started, a User Guide led by the multimodal network and its model, tutorials
+  for the Valencia metropolitan area and for Almada (Portugal), and the User
+  and Internals References. The README is a short overview that links to it,
+  and the package, the command line and `CITATION.cff` no longer describe it as
+  Spain-only. Issue templates for bug reports and feature requests.
 
 ### Fixed
 - Building the GTFS edges no longer fails on a feed with no trip on
@@ -687,7 +703,8 @@ default.
   GeoPackage, and NetworkX graph output formats.
 - Published to TestPyPI for pre-release testing.
 
-[Unreleased]: https://github.com/aivilor/multimodalpy/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/aivilor/multimodalpy/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/aivilor/multimodalpy/compare/v0.7.0...v1.0.0
 [0.1.3]: https://github.com/aivilor/multimodalpy/compare/v0.1.2...v0.1.3
 [0.1.1]: https://github.com/aivilor/multimodalpy/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/aivilor/multimodalpy/releases/tag/v0.1.0
