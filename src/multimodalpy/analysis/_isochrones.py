@@ -18,9 +18,9 @@ from ._common import (
     cutoff_values,
     layer_mask,
     metric_transformer,
+    plan_query,
     point_layer,
     resolve_weight,
-    snap_points,
     travel_costs,
     weight_unit,
 )
@@ -120,6 +120,7 @@ def isochrones(
     weight: str | None = None,
     method: str = "edges",
     merge_origins: bool = False,
+    vehicles: dict[str, Any] | None = None,
     max_snap_distance: float = 250.0,
     concavity: float = 0.3,
     buffer_distance: float = 25.0,
@@ -177,6 +178,15 @@ def isochrones(
         With several origins, ``False`` (default) gives one set of polygons
         per origin; ``True`` gives one set for all of them, reachable from
         the nearest origin.
+    vehicles : dict, optional
+        Multimodal network only: a bike or car of one's own, as
+        ``{vehicle: where}`` with ``vehicle`` ``"bike"`` or ``"driving"``
+        and ``where`` either ``"origin"`` (it waits at every origin, so the
+        trip may start riding or driving it) or a ``node_id`` or coordinate
+        where it is parked (walking there and picking it up becomes
+        possible). Either way it can be parked at any node it shares with
+        the walking network, to go on on foot. Without it no vehicle is
+        used: on foot and by bus and train only.
     max_snap_distance : float
         For origins given as coordinates: the furthest, in metres, the
         nearest network node may be. Further away, a ``ValueError`` is raised
@@ -284,8 +294,11 @@ def isochrones(
     # On the multimodal network, trips start on foot and the area drawn is
     # the walking network reached (by any means).
     layer = point_layer(matrix)
-    rows = snap_points(matrix, origins, max_snap_distance, layer=layer)
-    costs = travel_costs(matrix, weight, rows, limits[-1], merge_origins=merge_origins)
+    query = plan_query(matrix, origins, vehicles, max_snap_distance)
+    matrix, rows = query.matrix, query.origins
+    costs = travel_costs(
+        matrix, weight, query.sources, limits[-1], merge_origins=merge_origins
+    )
 
     transformer, metric_crs = metric_transformer(matrix)
     node_xy = matrix.nodes[["x", "y"]].to_numpy(dtype=float)

@@ -18,6 +18,7 @@ from ._common import (
     check_network_mode,
     cutoff_values,
     measure_weights,
+    plan_query,
     point_layer,
     resolve_weight,
     snap_points,
@@ -98,6 +99,7 @@ def shortest_path(
     *,
     mode: str | None = None,
     weight: str | None = None,
+    vehicles: dict[str, Any] | None = None,
     max_snap_distance: float = 250.0,
     geometry: bool = True,
 ) -> gpd.GeoDataFrame:
@@ -142,6 +144,15 @@ def shortest_path(
         ``"tts_m"`` (mean travel time over the day, the default),
         ``"tts_md"`` (median), ``"tts_m_<period>"``, ``"tts_md_<period>"``,
         ``"length"`` or ``"length_<period>"`` (see DATA_SCHEMA.md).
+    vehicles : dict, optional
+        Multimodal network only: a bike or car of one's own, as
+        ``{vehicle: where}`` with ``vehicle`` ``"bike"`` or ``"driving"``
+        and ``where`` either ``"origin"`` (it waits at every origin, so the
+        path may start riding or driving it) or a ``node_id`` or coordinate
+        where it is parked (walking there and picking it up becomes
+        possible). Either way it is parked at a node it shares with the
+        walking network before the destination, reached on foot. Without it
+        no vehicle is used: on foot and by bus and train only.
     max_snap_distance : float
         For points given as coordinates: the furthest, in metres, the
         nearest suitable network node may be. Further away, a ``ValueError``
@@ -238,9 +249,8 @@ def shortest_path(
     limit = np.inf if threshold is None else cutoff_values(threshold, unit)[1][0]
     # On the multimodal network, paths start and end on foot.
     layer = point_layer(matrix)
-    origin_rows = snap_points(
-        matrix, origins, max_snap_distance, role="origin", layer=layer
-    )
+    query = plan_query(matrix, origins, vehicles, max_snap_distance)
+    matrix, origin_rows = query.matrix, query.origins
     destination_rows = snap_points(
         matrix, destinations, max_snap_distance, role="destination", layer=layer
     )
@@ -261,30 +271,49 @@ def shortest_path(
     node_xy = matrix.nodes[["x", "y"]].to_numpy(dtype=float)
     ids = matrix.nodes["node_id"].to_numpy()
 
-    unique_origins = np.unique(origin_rows)
-    per_origin: dict[int, dict[str, Any]] = {}
-    batch = max(1, _BATCH_CELLS // max(n_nodes, 1))
-    for start in range(0, len(unique_origins), batch):
-        rows = unique_origins[start : start + batch]
-        costs, predecessors = dijkstra(
-            matrix.to_scipy(weight),
-            directed=True,
-            indices=rows,
+    def paths(cost: np.ndarray, predecessor: np.ndarray) -> dict[str, Any]:
+        return _paths_from_origin(
+            cost,
+            predecessor,
+            destination_rows,
             limit=limit,
-            return_predecessors=True,
+            keys=keys,
+            n_nodes=n_nodes,
+            measures=measures,
+            scale=scale,
+            node_xy=node_xy if geometry else None,
         )
-        for row, cost, predecessor in zip(rows, costs, predecessors, strict=True):
-            per_origin[int(row)] = _paths_from_origin(
-                cost,
-                predecessor,
-                destination_rows,
+
+    # Each origin by the rows it starts from (with a vehicle waiting at the
+    # origin, its walking node and the vehicle's).
+    starts = [tuple(int(row) for row in source) for source in query.sources]
+    per_origin: dict[tuple[int, ...], dict[str, Any]] = {}
+    graph = matrix.to_scipy(weight)
+    if all(len(start) == 1 for start in starts):
+        unique_origins = np.unique([start[0] for start in starts])
+        batch = max(1, _BATCH_CELLS // max(n_nodes, 1))
+        for first in range(0, len(unique_origins), batch):
+            rows = unique_origins[first : first + batch]
+            costs, predecessors = dijkstra(
+                graph,
+                directed=True,
+                indices=rows,
                 limit=limit,
-                keys=keys,
-                n_nodes=n_nodes,
-                measures=measures,
-                scale=scale,
-                node_xy=node_xy if geometry else None,
+                return_predecessors=True,
             )
+            for row, cost, predecessor in zip(rows, costs, predecessors, strict=True):
+                per_origin[(int(row),)] = paths(cost, predecessor)
+    else:
+        for start in dict.fromkeys(starts):
+            cost, predecessor, _ = dijkstra(
+                graph,
+                directed=True,
+                indices=list(start),
+                limit=limit,
+                return_predecessors=True,
+                min_only=True,
+            )
+            per_origin[start] = paths(cost, predecessor)
 
     columns: dict[str, list[Any]] = {
         "origin": [],
@@ -294,8 +323,8 @@ def shortest_path(
         "n_edges": [],
         "geometry": [],
     }
-    for row in origin_rows:
-        found = per_origin[int(row)]
+    for row, start in zip(origin_rows, starts, strict=True):
+        found = per_origin[start]
         kept = found["kept"]
         columns["origin"].extend([ids[row]] * len(kept))
         columns["destination"].extend(ids[destination_rows[kept]])

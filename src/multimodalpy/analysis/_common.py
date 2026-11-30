@@ -9,6 +9,7 @@ once.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -289,29 +290,232 @@ def snap_points(
 
 
 # ---------------------------------------------------------------------------
+# Vehicles (multimodal network)
+# ---------------------------------------------------------------------------
+#: Layers of the multimodal network travelled with a vehicle of one's own.
+VEHICLE_LAYERS = ("bike", "driving")
+#: Cost of picking up a parked vehicle (the model's c^pick): none.
+PICK_UP_COST = 0.0
+#: ``vehicles`` value for a vehicle waiting at the origin.
+AT_ORIGIN = "origin"
+
+
+@dataclass
+class Query:
+    """What a search runs on: the network and where each origin starts.
+
+    ``matrix`` is the network with this query's pick-up edges (none without
+    ``vehicles``); ``origins`` the walking (or only) row of each origin, the
+    one results are labelled with; ``sources`` every row each origin starts
+    from at no cost (its walking node and the vehicles waiting there).
+    """
+
+    matrix: NetworkMatrix
+    origins: np.ndarray
+    sources: list[np.ndarray]
+
+
+def plan_query(
+    matrix: NetworkMatrix,
+    origins: object,
+    vehicles: dict[str, Any] | None,
+    max_snap_distance: float,
+) -> Query:
+    """Snap the origins and put the vehicles of ``vehicles`` on the network.
+
+    ``vehicles`` (multimodal network only) maps ``"bike"`` or ``"driving"``
+    (or a synonym) to where that vehicle is:
+
+    - ``"origin"``: at every origin; the search also starts from the nearest
+      node of its layer (within ``max_snap_distance``), so the trip may
+      begin by riding or driving it.
+    - a ``node_id`` or a coordinate: parked there, at a node of both its
+      layer and the walking one (the nearest such node to a coordinate).
+      Walking there and picking it up (at no cost) becomes possible for
+      this query only.
+
+    Without it no vehicle is used: the multimodal network has no edge from
+    walking to a vehicle layer, only those to park one.
+    """
+    import numpy as np
+
+    layer = point_layer(matrix)
+    rows = snap_points(matrix, origins, max_snap_distance, layer=layer)
+    sources = [np.array([row]) for row in rows]
+    if not vehicles:
+        return Query(matrix, rows, sources)
+    if not is_multimodal(matrix):
+        raise ValueError(
+            "vehicles needs the multimodal network (download_network(..., "
+            "multimodal=True)): on a single-mode network the mode is the vehicle."
+        )
+    pick_from: list[int] = []
+    pick_to: list[int] = []
+    for name, place in vehicles.items():
+        vehicle = _vehicle_layer(matrix, name)
+        if isinstance(place, str) and place == AT_ORIGIN:
+            xy = matrix.nodes[["x", "y"]].to_numpy(dtype=float)[rows]
+            try:
+                waiting = snap_points(
+                    matrix,
+                    [(float(x), float(y)) for x, y in xy],
+                    max_snap_distance,
+                    layer=vehicle,
+                )
+            except ValueError as exc:
+                raise ValueError(f"vehicles={{{name!r}: 'origin'}}: {exc}") from None
+            sources = [
+                np.append(source, row)
+                for source, row in zip(sources, waiting, strict=True)
+            ]
+        else:
+            walk, ride = _parking_place(matrix, vehicle, place, max_snap_distance)
+            pick_from.append(walk)
+            pick_to.append(ride)
+    if pick_from:
+        matrix = with_edges(
+            matrix, np.array(pick_from), np.array(pick_to), PICK_UP_COST
+        )
+    return Query(matrix, rows, sources)
+
+
+def _vehicle_layer(matrix: NetworkMatrix, name: str) -> str:
+    """Layer of a ``vehicles`` key (``"car"`` -> ``"driving"``), checked."""
+    from .._osm import _network_type
+
+    try:
+        layer = _network_type(str(name))[1]
+    except ValueError:
+        layer = None
+    if layer not in VEHICLE_LAYERS:
+        raise ValueError(
+            f"vehicles: {name!r} is not a vehicle; use {' or '.join(VEHICLE_LAYERS)}."
+        )
+    if not layer_mask(matrix, layer).any():
+        raise ValueError(f"vehicles: the network has no {layer} layer.")
+    return layer
+
+
+def _parking_place(
+    matrix: NetworkMatrix, vehicle: str, place: object, max_snap_distance: float
+) -> tuple[int, int]:
+    """Rows (walking, vehicle) of the node where a vehicle is parked."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+
+    ids = matrix.nodes["node_id"].astype(str).to_numpy()
+    walking = {
+        node: row
+        for row, node in zip(
+            np.flatnonzero(layer_mask(matrix, WALKING_LAYER)),
+            ids[layer_mask(matrix, WALKING_LAYER)],
+            strict=True,
+        )
+    }
+    vehicle_rows = np.flatnonzero(layer_mask(matrix, vehicle))
+    shared = np.array(
+        [row for row in vehicle_rows if ids[row] in walking], dtype=np.int64
+    )
+    if shared.size == 0:
+        raise ValueError(f"vehicles: no {vehicle} node is also a walking node.")
+    if is_coordinate(place):
+        transformer, _ = metric_transformer(matrix)
+        xy = matrix.nodes[["x", "y"]].to_numpy(dtype=float)[shared]
+        node_x, node_y = transformer.transform(xy[:, 0], xy[:, 1])
+        x, y = _xy(place)
+        distance, nearest = cKDTree(np.column_stack([node_x, node_y])).query(
+            transformer.transform(x, y)
+        )
+        if distance > max_snap_distance:
+            raise ValueError(
+                f"vehicles: the {vehicle} vehicle at {x, y} is {distance:.0f} m from "
+                f"the nearest node where it can be parked, more than "
+                f"max_snap_distance={max_snap_distance:g} m."
+            )
+        ride = int(shared[nearest])
+    else:
+        found = [row for row in shared if ids[row] == str(place)]
+        if not found:
+            raise ValueError(
+                f"vehicles: {vehicle} node {place!r} is not a place where the "
+                f"vehicle can be left: it must be a node of both the {vehicle} "
+                "and the walking networks."
+            )
+        ride = int(found[0])
+    return int(walking[ids[ride]]), ride
+
+
+def with_edges(
+    matrix: NetworkMatrix, rows: np.ndarray, cols: np.ndarray, cost: float
+) -> NetworkMatrix:
+    """Return ``matrix`` plus edges ``rows[i] -> cols[i]`` of ``cost`` in every weight.
+
+    The edges stay sorted by row and column, as the CSR format keeps them.
+    """
+    import dataclasses
+
+    import numpy as np
+
+    n = matrix.n_nodes
+    old_rows = np.repeat(np.arange(n), np.diff(matrix.indptr))
+    all_rows = np.concatenate([old_rows, rows])
+    all_cols = np.concatenate([matrix.indices, cols])
+    order = np.lexsort((all_cols, all_rows))
+    added = np.full(len(rows), cost, dtype=np.float64)
+    weights = {
+        name: np.concatenate([values, added])[order]
+        for name, values in matrix.weights.items()
+    }
+    edge_type = None
+    if matrix.edge_type is not None:
+        kinds = np.full(len(rows), "pick_up", dtype=object)
+        edge_type = np.concatenate([matrix.edge_type.astype(object), kinds])[order]
+    counts = np.bincount(all_rows, minlength=n)
+    indptr = np.concatenate([[0], np.cumsum(counts)]).astype(matrix.indptr.dtype)
+    return dataclasses.replace(
+        matrix,
+        indptr=indptr,
+        indices=all_cols[order].astype(matrix.indices.dtype),
+        weights=weights,
+        edge_type=edge_type,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Travel costs
 # ---------------------------------------------------------------------------
 def travel_costs(
     matrix: NetworkMatrix,
     weight: str,
-    rows: np.ndarray,
+    sources: Sequence[Any],
     limit: float,
     *,
     merge_origins: bool,
 ) -> np.ndarray:
     """Cost from the origins to every node, ``inf`` beyond ``limit``.
 
-    One scipy Dijkstra for all the origins. Returns one row per origin, or a
-    single row (the cost from the nearest origin) with ``merge_origins``.
+    ``sources`` holds the row, or the rows, each origin starts from at no
+    cost (an array of rows: one per origin). One row
+    of costs per origin, the cheapest from any of its rows; or a single row
+    (the cost from the nearest origin) with ``merge_origins``. Origins that
+    start from one row each share one scipy Dijkstra.
     """
     import numpy as np
     from scipy.sparse.csgraph import dijkstra
 
-    costs = dijkstra(
-        matrix.to_scipy(weight),
-        directed=True,
-        indices=rows,
-        limit=limit,
-        min_only=merge_origins,
+    sources = [np.atleast_1d(source) for source in sources]
+    graph = matrix.to_scipy(weight)
+    if merge_origins:
+        rows = np.unique(np.concatenate(sources))
+        return np.atleast_2d(
+            dijkstra(graph, directed=True, indices=rows, limit=limit, min_only=True)
+        )
+    if all(len(source) == 1 for source in sources):
+        rows = np.array([source[0] for source in sources])
+        return np.atleast_2d(dijkstra(graph, directed=True, indices=rows, limit=limit))
+    return np.vstack(
+        [
+            dijkstra(graph, directed=True, indices=source, limit=limit, min_only=True)
+            for source in sources
+        ]
     )
-    return np.atleast_2d(costs)

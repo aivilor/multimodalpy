@@ -133,3 +133,123 @@ def test_isochrones_from_several_origins(folder):
     assert merged["origin"].iloc[0] == "1000;1013"
     union = apart.geometry.iloc[0].union(apart.geometry.iloc[1])
     assert merged.geometry.iloc[0].symmetric_difference(union).area < 1e-12
+
+
+# ---------------------------------------------------------------------------
+# Vehicles
+# ---------------------------------------------------------------------------
+def test_a_bike_at_the_origin(folder):
+    sources = {("walking", "1000"): 0.0, ("bike", "1000"): 0.0}
+    reference = _reference_costs(folder, "tts_m_mor", sources)
+    result = shortest_path(
+        folder / "multimodal",
+        1000,
+        1013,
+        None,
+        weight="tts_m_mor",
+        vehicles={"bicicleta": "origin"},
+    )
+    assert _seconds(result) == pytest.approx(reference[("walking", "1013")], abs=TOL_S)
+
+
+def test_a_vehicle_is_only_used_when_given(folder):
+    walking = shortest_path(folder / "multimodal", 1000, 1013, None, weight="tts_m_mor")
+    by_car = shortest_path(
+        folder / "multimodal",
+        1000,
+        1013,
+        None,
+        weight="tts_m_mor",
+        vehicles={"car": "origin"},
+    )
+    assert _seconds(by_car) < _seconds(walking)
+    # The car of one query is not left in the network for the next.
+    again = shortest_path(folder / "multimodal", 1000, 1013, None, weight="tts_m_mor")
+    assert _seconds(again) == pytest.approx(_seconds(walking))
+
+
+def test_a_parked_car_found_by_its_coordinates(folder):
+    by_id = shortest_path(
+        folder / "multimodal", 1000, 1013, None, vehicles={"driving": 1003}
+    )
+    x, y = _xy(1003)
+    by_xy = shortest_path(
+        folder / "multimodal", 1000, 1013, None, vehicles={"driving": (x + 1e-5, y)}
+    )
+    assert _seconds(by_xy) == pytest.approx(_seconds(by_id))
+
+
+def test_several_origins_each_with_its_car(folder):
+    together = shortest_path(
+        folder / "multimodal",
+        [1000, 1013],
+        [1003, 1010],
+        None,
+        weight="tts_m_mor",
+        vehicles={"driving": "origin"},
+    )
+    for origin in (1000, 1013):
+        alone = shortest_path(
+            folder / "multimodal",
+            origin,
+            [1003, 1010],
+            None,
+            weight="tts_m_mor",
+            vehicles={"driving": "origin"},
+        )
+        mine = together[together["origin"] == str(origin)]
+        assert list(mine["time_min"]) == pytest.approx(list(alone["time_min"]))
+
+
+def test_isochrones_with_a_car_reach_further(folder):
+    on_foot = isochrones(folder / "multimodal", 1000, 5, weight="tts_m_mor")
+    by_car = isochrones(
+        folder / "multimodal", 1000, 5, weight="tts_m_mor", vehicles={"car": "origin"}
+    )
+    assert by_car["n_nodes"].iloc[0] >= on_foot["n_nodes"].iloc[0]
+    assert by_car.geometry.iloc[0].area >= on_foot.geometry.iloc[0].area * 0.999
+    merged = isochrones(
+        folder / "multimodal",
+        [1000, 1013],
+        5,
+        weight="tts_m_mor",
+        vehicles={"car": "origin"},
+        merge_origins=True,
+    )
+    assert merged["n_nodes"].iloc[0] >= by_car["n_nodes"].iloc[0]
+
+
+@pytest.mark.parametrize(
+    ("vehicles", "message"),
+    [
+        ({"walking": "origin"}, "not a vehicle"),
+        ({"bus": "origin"}, "not a vehicle"),
+        ({"driving": 3001}, "both the driving and the walking"),
+        ({"driving": (10.0, 10.0)}, "where it can be parked"),
+    ],
+)
+def test_wrong_vehicles_are_refused(folder, vehicles, message):
+    with pytest.raises(ValueError, match=message):
+        shortest_path(folder / "multimodal", 1000, 1013, None, vehicles=vehicles)
+
+
+def test_vehicles_need_the_multimodal_network(folder):
+    with pytest.raises(ValueError, match="multimodal network"):
+        shortest_path(folder / "walking", 1000, 1013, None, vehicles={"car": "origin"})
+
+
+def test_pick_up_edges_keep_the_matrix_sorted(folder):
+    import numpy as np
+
+    from multimodalpy.analysis._common import with_edges
+
+    matrix = read_network_matrix(folder / "multimodal" / "matrix.npz")
+    rows = np.array([0, matrix.n_nodes - 1])
+    cols = np.array([matrix.n_nodes - 1, 0])
+    extended = with_edges(matrix, rows, cols, 0.0)
+    assert extended.n_edges == matrix.n_edges + 2
+    keys = np.repeat(np.arange(extended.n_nodes), np.diff(extended.indptr))
+    keys = keys * extended.n_nodes + extended.indices
+    assert (np.diff(keys) > 0).all()
+    assert list(extended.edge_type).count("pick_up") == 2
+    assert matrix.n_edges == len(matrix.indices)  # the original is untouched
