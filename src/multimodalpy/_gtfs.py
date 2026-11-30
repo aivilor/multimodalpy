@@ -1835,6 +1835,54 @@ def _warn_implausible_times(records: pd.DataFrame, filter_geometry, dataset_name
         )
 
 
+def count_departures(
+    records: pd.DataFrame,
+    peak_periods: Mapping[str, object] | None = None,
+) -> pd.DataFrame:
+    """Departures of each line from each stop, by period and for the day.
+
+    ``records`` are the trip segments of a feed (one per trip and pair of
+    consecutive stops, already limited to the service date, the hour range
+    and the study area). A trip departs from a stop when one of its
+    segments starts there, at that segment's departure time; the last stop
+    of a trip has no departure. Returns one row per line, stop and period:
+    ``route_id``, ``stop_id``, ``period`` (the code of the period, as in
+    the edge columns: ``pam``, ``ppm``, ``rod`` or those of
+    ``gtfs_peak_periods``; ``day`` for every hour kept) and ``departures``,
+    the number of different trips. A trip that calls at a stop twice (a
+    circular line) counts once. This is what the waiting time of the
+    multimodal network is computed from: half the length of the period
+    divided by the departures.
+    """
+    import pandas as pd
+
+    columns = ["route_id", "stop_id", "period", "departures"]
+    if records.empty or "route_id" not in records.columns:
+        return pd.DataFrame(columns=columns).astype({"departures": "Int64"})
+    codes = period_codes(peak_periods)
+    base = pd.DataFrame(
+        {
+            "route_id": records["route_id"].to_numpy(),
+            "stop_id": records["from_node"].to_numpy(),
+            "trip_id": records["trip_id"].to_numpy(),
+        }
+    )
+    in_period = base.assign(period=records["period"].map(codes).to_numpy())
+    every = pd.concat(
+        [in_period.dropna(subset=["period"]), base.assign(period="day")],
+        ignore_index=True,
+    )
+    table = (
+        every.groupby(["route_id", "stop_id", "period"], dropna=False, sort=True)[
+            "trip_id"
+        ]
+        .nunique()
+        .reset_index(name="departures")
+    )
+    table["departures"] = table["departures"].astype("Int64")
+    return table[columns]
+
+
 def normalize_gtfs_feed(
     feed_path: str | Path,
     *,
@@ -1848,6 +1896,7 @@ def normalize_gtfs_feed(
     include_hourly_summary: bool = True,
     include_schedule_table: bool = True,
     service_date: datetime.date | None = None,
+    departures: list[pd.DataFrame] | None = None,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, pd.DataFrame | None]:
     """Normalize a GTFS feed into (stops, edges, schedule).
 
@@ -1872,6 +1921,9 @@ def normalize_gtfs_feed(
     With ``service_date`` (a ``datetime.date``), only the trips that run
     that day are used, so ``trip_count`` is that day's number of trips;
     without it, every trip of the feed counts once, whatever days it runs.
+
+    ``departures``, if given, receives the departures of each line from
+    each stop of the area (:func:`count_departures`).
     """
     import pandas as pd
 
@@ -1916,6 +1968,13 @@ def normalize_gtfs_feed(
         shapes=shapes,
     )
     _warn_implausible_times(records, filter_geometry, dataset_name)
+    if departures is not None:
+        # The trips of the area, as the edges count them.
+        departures.append(
+            count_departures(
+                _filter_records_by_geometry(records, filter_geometry), peak_periods
+            )
+        )
     # The nodes are the stops the edges use, and only those: stops.txt
     # often lists stops no trip serves (a regional catalogue, stations,
     # entrances), and an edge crossing the boundary ends at a stop outside
@@ -2463,6 +2522,7 @@ def process_gtfs_feeds(
                     error=no_service,
                 )
                 continue
+            departures: list[pd.DataFrame] = []
             stops, stop_edges, schedule = normalize_gtfs_feed(
                 zip_path,
                 dataset_name=dataset_name,
@@ -2474,6 +2534,7 @@ def process_gtfs_feeds(
                 peak_periods=peak_periods,
                 include_schedule_table=include_schedule_table,
                 service_date=day,
+                departures=departures,
             )
         except Exception as exc:  # noqa: BLE001 - a corrupt feed shouldn't break everything
             logger.warning("Could not normalize feed %s: %s", zip_path.name, exc)
@@ -2527,5 +2588,7 @@ def process_gtfs_feeds(
             "edges": stop_edges,
             "schedule": schedule,
             "mode": mode,
+            # Not written: what the multimodal network's waits come from.
+            "departures": departures[0],
         }
     return results

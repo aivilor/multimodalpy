@@ -1735,3 +1735,57 @@ def test_feeds_without_shapes_get_straight_lengths(feed):
     assert set(edges["length_source"]) == {"straight"}
     edge = edges.loc[("R1", "A", "B")]
     assert edge["length"] == pytest.approx(_metres((-0.42, 39.45), (-0.41, 39.46)))
+
+
+def test_departures_of_each_line_from_each_stop():
+    """The bus_a feed of the multimodal test network (its README has the
+    table): line C calls at A2 twice per trip but each trip counts once,
+    and no trip departs from the last stop of a line."""
+    from pathlib import Path
+
+    feed = Path(__file__).parent / "fixtures" / "multimodal_toy" / "gtfs" / "bus_a"
+    found: list[pd.DataFrame] = []
+    _gtfs.normalize_gtfs_feed(
+        feed,
+        dataset_name="bus_a",
+        layer_id="bus_a",
+        hour_range=(6, 10),
+        peak_periods={"morning": (7, 9)},
+        service_date=_gtfs.parse_service_date("2026-11-25"),
+        include_schedule_table=False,
+        departures=found,
+    )
+    (table,) = found
+    assert list(table.columns) == ["route_id", "stop_id", "period", "departures"]
+    counts = {
+        (row.route_id, row.stop_id, row.period): row.departures
+        for row in table.itertuples()
+    }
+    expected = {}
+    for stop in ("A1", "A2", "A3"):
+        expected |= {
+            ("1", stop, "mor"): 4,
+            ("1", stop, "rod"): 2,
+            ("1", stop, "day"): 6,
+        }
+    for stop in ("A2", "A3", "A5"):
+        expected |= {("C", stop, "mor"): 2, ("C", stop, "day"): 2}
+    assert counts == expected
+    assert str(table["departures"].dtype) == "Int64"
+
+
+def test_departures_reach_the_processed_feeds(tmp_path, feed):
+    import geopandas as gpd
+
+    boundary = gpd.GeoDataFrame(geometry=[AREA], crs="EPSG:4326")
+    results = _gtfs.process_gtfs_feeds(
+        [(feed, "ds", None)], boundary, modes=[1], report=[]
+    )
+    departures = results["ds"]["departures"]
+    day = departures[departures["period"] == "day"].set_index(["route_id", "stop_id"])
+    # R1: t1 leaves A and B, t2 leaves A; t4 crosses the area from W.
+    assert day.loc[("R1", "A"), "departures"] == 2
+    assert day.loc[("R1", "B"), "departures"] == 1
+    assert ("R1", "C") not in day.index
+    assert day.loc[("R3", "W"), "departures"] == 1
+    assert ("R4", "X") not in day.index  # entirely outside the area
