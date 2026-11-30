@@ -329,3 +329,162 @@ def test_gtfs_matrix_keeps_the_in_area_of_the_stops_layer():
     matrix = _matrix.gtfs_network_matrix(stops, edges, mode="bus", dataset="ds")
     assert matrix.nodes["node_id"].tolist() == ["s1", "s2"]
     assert matrix.nodes["in_area"].tolist() == [True, False]
+
+
+# ---------------------------------------------------------------------------
+# Multimodal network: supra-adjacency matrix
+# ---------------------------------------------------------------------------
+def _supra_tables():
+    """Two street nodes on foot and by car, one bus stop, no bike or train.
+    Given out of the model's order on purpose."""
+    nodes = pd.DataFrame(
+        {
+            "layer": ["driving", "driving", "bus", "walking", "walking"],
+            "node_id": [1, 2, "ds:L1:S", 1, 2],
+            "x": [0.0, 1.0, 0.0, 0.0, 1.0],
+            "y": [0.0, 0.0, 0.1, 0.0, 0.0],
+        }
+    )
+    edges = pd.DataFrame(
+        [
+            ("walking", 1, "walking", 2, 120.0),
+            ("walking", 1, "walking", 2, 100.0),  # parallel: the minimum wins
+            ("walking", 2, "walking", 1, 100.0),
+            ("driving", 1, "driving", 2, 15.0),
+            ("walking", 1, "bus", "ds:L1:S", 600.0),
+            ("bus", "ds:L1:S", "walking", 1, 0.0),  # zero: kept
+            ("driving", 2, "walking", 2, None),  # missing: inf
+        ],
+        columns=["from_layer", "from_node", "to_layer", "to_node", "tts"],
+    )
+    return nodes, edges
+
+
+def _supra(nodes, edges, **kwargs):
+    return _matrix.build_supra_matrix(
+        nodes, edges, weights={"tts": "s"}, default_weight="tts", **kwargs
+    )
+
+
+def _supra_edges(matrix):
+    rows = np.repeat(np.arange(matrix.n_nodes), np.diff(matrix.indptr))
+    key = list(zip(matrix.nodes["layer"], matrix.nodes["node_id"], strict=True))
+    return {
+        (key[r], key[c]): (str(t), float(w))
+        for r, c, t, w in zip(
+            rows, matrix.indices, matrix.edge_type, matrix.weights["tts"], strict=True
+        )
+    }
+
+
+def test_supra_matrix_keeps_each_layer_contiguous_in_the_model_order():
+    matrix = _supra(*_supra_tables())
+
+    assert list(matrix.nodes["layer"]) == [
+        "walking",
+        "walking",
+        "bus",
+        "driving",
+        "driving",
+    ]
+    assert list(matrix.nodes["node_id"]) == ["1", "2", "ds:L1:S", "1", "2"]
+    # Empty layers (train, bike) start where the next one does.
+    assert matrix.meta["layer_offsets"] == {
+        "walking": 0,
+        "bus": 2,
+        "train": 3,
+        "bike": 3,
+        "driving": 3,
+    }
+    assert matrix.meta["layer_groups"] == {
+        "none": ["walking", "bus", "train"],
+        "bike": ["bike"],
+        "car": ["driving"],
+    }
+    assert matrix.meta["format_version"] == _matrix.MULTIMODAL_FORMAT_VERSION == 2
+    assert matrix.meta["layer"] == matrix.meta["mode"] == "multimodal"
+
+
+def test_supra_matrix_edge_types_come_from_the_layers():
+    edges = _supra_edges(_supra(*_supra_tables()))
+
+    assert edges == {
+        (("walking", "1"), ("walking", "2")): ("street", 100.0),
+        (("walking", "2"), ("walking", "1")): ("street", 100.0),
+        (("walking", "1"), ("bus", "ds:L1:S")): ("board", 600.0),
+        (("bus", "ds:L1:S"), ("walking", "1")): ("alight", 0.0),
+        (("driving", "1"), ("driving", "2")): ("street", 15.0),
+        (("driving", "2"), ("walking", "2")): ("park", np.inf),
+    }
+
+
+@pytest.mark.parametrize(
+    ("from_layer", "from_node", "to_layer", "to_node"),
+    [
+        ("walking", 1, "driving", 1),  # back to the car: not in the network
+        ("bus", "ds:L1:S", "driving", 1),
+        ("driving", 1, "bus", "ds:L1:S"),
+        ("bike", 1, "driving", 1),
+        ("bus", "ds:L1:S", "train", "x"),  # transfers go through walking
+    ],
+)
+def test_supra_matrix_refuses_couplings_the_model_does_not_have(
+    from_layer, from_node, to_layer, to_node
+):
+    nodes, edges = _supra_tables()
+    nodes = pd.concat(
+        [
+            nodes,
+            pd.DataFrame(
+                {"layer": ["bike", "train"], "node_id": [1, "x"], "x": 0.0, "y": 0.0}
+            ),
+        ]
+    )
+    extra = pd.DataFrame(
+        [(from_layer, from_node, to_layer, to_node, 1.0)], columns=edges.columns
+    )
+    with pytest.raises(ValueError, match="joins no such layers"):
+        _supra(nodes, pd.concat([edges, extra]))
+
+
+def test_supra_matrix_is_block_lower_triangular_by_group():
+    matrix = _supra(*_supra_tables())
+    group = {
+        layer: i
+        for i, members in enumerate(matrix.meta["layer_groups"].values())
+        for layer in members
+    }
+    layers = matrix.nodes["layer"].to_numpy()
+    rows = np.repeat(np.arange(matrix.n_nodes), np.diff(matrix.indptr))
+    for r, c in zip(rows, matrix.indices, strict=True):
+        assert group[layers[c]] <= group[layers[r]]
+
+
+def test_supra_matrix_refuses_inconsistent_input():
+    nodes, edges = _supra_tables()
+
+    park_elsewhere = edges.copy()
+    park_elsewhere.loc[6, "to_node"] = 1
+    with pytest.raises(ValueError, match="same node"):
+        _supra(nodes, park_elsewhere)
+
+    wrong_type = edges.assign(edge_type="street")
+    with pytest.raises(ValueError, match="edge_type disagrees"):
+        _supra(nodes, wrong_type)
+    _supra(nodes, edges.assign(edge_type=["street"] * 4 + ["board", "alight", "park"]))
+
+    with pytest.raises(ValueError, match="Unknown layers"):
+        _supra(nodes.assign(layer="metro"), edges)
+
+    with pytest.raises(ValueError, match="repeated in a layer"):
+        _supra(pd.concat([nodes, nodes.iloc[:1]]), edges)
+
+    lost = edges.copy()
+    lost.loc[0, "to_node"] = 99
+    with pytest.raises(ValueError, match="not a node"):
+        _supra(nodes, lost)
+
+    with pytest.raises(ValueError, match="missing"):
+        _matrix.build_supra_matrix(
+            nodes, edges, weights={"length": "m"}, default_weight="length"
+        )

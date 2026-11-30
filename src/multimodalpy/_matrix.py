@@ -448,6 +448,217 @@ def gtfs_network_matrix(
 
 
 # ---------------------------------------------------------------------------
+# Multimodal network: the supra-adjacency matrix
+# ---------------------------------------------------------------------------
+#: Layers of the multimodal network, in the order of the matrix rows: the
+#: layers where the traveller has no vehicle first, then bike and car.
+MULTIMODAL_LAYERS = ("walking", "bus", "train", "bike", "driving")
+
+#: Vehicle state of each layer (Liao, Arentze & Timmermans 2014). A path
+#: can only go from a vehicle group to ``none`` (by parking), never back,
+#: so the matrix is block lower-triangular by group.
+LAYER_GROUPS: dict[str, list[str]] = {
+    "none": ["walking", "bus", "train"],
+    "bike": ["bike"],
+    "car": ["driving"],
+}
+
+#: Version of the multimodal ``matrix.npz`` layout (single-mode files keep
+#: version 1: see :data:`FORMAT_VERSION`).
+MULTIMODAL_FORMAT_VERSION = 2
+
+#: Kind of each edge, given by the layers it joins: within a street layer,
+#: within a transit layer, walking -> transit (boarding), transit -> walking
+#: (alighting), and bike or car -> walking at the same node (parking). No
+#: other pair of layers is joined: a transfer is alight -> walk -> board,
+#: and a vehicle is never picked up again in the stored network.
+EDGE_TYPES: dict[tuple[str, str], str] = {
+    **{(layer, layer): "street" for layer in ("walking", "bike", "driving")},
+    **{(layer, layer): "transit" for layer in ("bus", "train")},
+    **{("walking", layer): "board" for layer in ("bus", "train")},
+    **{(layer, "walking"): "alight" for layer in ("bus", "train")},
+    **{(layer, "walking"): "park" for layer in ("bike", "driving")},
+}
+
+
+def build_supra_matrix(
+    nodes: pd.DataFrame,
+    edges: pd.DataFrame,
+    *,
+    weights: Mapping[str, str],
+    default_weight: str,
+    meta: Mapping[str, Any] | None = None,
+) -> NetworkMatrix:
+    """Build the supra-adjacency matrix of a multimodal network.
+
+    The matrix of the multilayer network of the model (Kivelä et al. 2014):
+    one row per node-layer, the layers contiguous in the order of
+    :data:`MULTIMODAL_LAYERS`, and the couplings between layers off the
+    diagonal blocks.
+
+    Parameters
+    ----------
+    nodes : pandas.DataFrame
+        One row per node-layer: ``layer`` (one of
+        :data:`MULTIMODAL_LAYERS`), ``node_id``, ``x``, ``y`` and,
+        optionally, ``in_area`` (default ``True``). Within a layer the rows
+        keep their order. The same ``node_id`` may be in several layers (an
+        OSM node of walking and driving), but only once in each.
+    edges : pandas.DataFrame
+        ``from_layer``, ``from_node``, ``to_layer``, ``to_node`` and one
+        column per weight. An ``edge_type`` column, if present, must agree
+        with the one the layers give (:data:`EDGE_TYPES`).
+    weights : mapping
+        Weight column -> unit. Every one must be in ``edges``.
+    default_weight : str
+        Weight stored as the scipy ``data`` of the file.
+    meta : mapping, optional
+        Extra metadata (``crs``, ``area``, the scenarios...).
+
+    Returns
+    -------
+    NetworkMatrix
+        With ``edge_type`` per edge and, in ``meta``, ``format_version`` 2,
+        ``layer_offsets`` (first row of each layer, every layer listed: an
+        empty one starts where the next does) and ``layer_groups``. Node
+        ids are text, since the layers mix OSM numbers and GTFS ids. As in
+        :func:`build_network_matrix`: one entry per pair with the minimum
+        of each weight, ``NaN`` -> ``inf``, zero weights kept, self-loops
+        dropped.
+
+    Raises
+    ------
+    ValueError
+        For an unknown layer, a node repeated in a layer, an edge whose
+        ends are not in ``nodes``, a pair of layers the model does not join
+        (walking -> driving, bus -> train, ...), a parking edge between two
+        different nodes, an ``edge_type`` that disagrees with the layers,
+        or a missing weight column.
+    """
+    node_layers = nodes["layer"].astype(str)
+    unknown = sorted(set(node_layers) - set(MULTIMODAL_LAYERS))
+    if unknown:
+        raise ValueError(
+            f"Unknown layers {unknown}: the multimodal layers are "
+            f"{', '.join(MULTIMODAL_LAYERS)}."
+        )
+    missing = [name for name in weights if name not in edges.columns]
+    if missing:
+        raise ValueError(f"Weight columns missing from the edges: {missing}.")
+    if default_weight not in weights:
+        raise ValueError(f"Default weight '{default_weight}' is not a weight.")
+
+    # 1) Rows: layers in the model's order, each keeping its own order.
+    rank = node_layers.map({layer: i for i, layer in enumerate(MULTIMODAL_LAYERS)})
+    order = np.argsort(rank.to_numpy(), kind="stable")
+    node_table = pd.DataFrame(
+        {
+            "layer": node_layers.to_numpy()[order],
+            "node_id": nodes["node_id"].astype(str).to_numpy()[order],
+            "x": pd.to_numeric(nodes["x"], errors="coerce").to_numpy(float)[order],
+            "y": pd.to_numeric(nodes["y"], errors="coerce").to_numpy(float)[order],
+            "in_area": (
+                nodes["in_area"].fillna(True).to_numpy(dtype=bool)[order]
+                if "in_area" in nodes.columns
+                else np.ones(len(nodes), dtype=bool)
+            ),
+        }
+    )
+    keys = pd.MultiIndex.from_arrays([node_table["layer"], node_table["node_id"]])
+    if keys.has_duplicates:
+        repeated = keys[keys.duplicated()].unique()[:5]
+        raise ValueError(f"Nodes repeated in a layer: {list(repeated)}.")
+
+    # 2) Edge kinds, from the layers they join.
+    from_layer = edges["from_layer"].astype(str).to_numpy()
+    to_layer = edges["to_layer"].astype(str).to_numpy()
+    from_node = edges["from_node"].astype(str).to_numpy()
+    to_node = edges["to_node"].astype(str).to_numpy()
+    kinds = np.array(
+        [EDGE_TYPES.get(pair) for pair in zip(from_layer, to_layer, strict=True)],
+        dtype=object,
+    )
+    invalid = pd.isna(kinds)
+    if invalid.any():
+        bad = zip(from_layer[invalid], to_layer[invalid], strict=True)
+        pairs = sorted({f"{a} -> {b}" for a, b in bad})
+        raise ValueError(
+            f"The model joins no such layers: {', '.join(pairs[:5])}. Layers are "
+            "joined only through walking (boarding, alighting, parking)."
+        )
+    parking = kinds == "park"
+    if (from_node[parking] != to_node[parking]).any():
+        raise ValueError("A parking edge must join a node to the same node on foot.")
+    if "edge_type" in edges.columns:
+        given = edges["edge_type"].astype(str).to_numpy()
+        if (given != kinds.astype(str)).any():
+            raise ValueError(
+                "edge_type disagrees with the layers of some edges; it is given "
+                "by them: " + ", ".join(f"{k}: {v}" for k, v in EDGE_TYPES.items())
+            )
+
+    # 3) Rows of the edge ends.
+    rows = keys.get_indexer(pd.MultiIndex.from_arrays([from_layer, from_node]))
+    cols = keys.get_indexer(pd.MultiIndex.from_arrays([to_layer, to_node]))
+    lost = (rows < 0) | (cols < 0)
+    if lost.any():
+        first = int(np.flatnonzero(lost)[0])
+        raise ValueError(
+            f"{int(lost.sum())} edges have an end that is not a node, e.g. "
+            f"({from_layer[first]}, {from_node[first]}) -> "
+            f"({to_layer[first]}, {to_node[first]})."
+        )
+
+    table = pd.DataFrame({"row": rows, "col": cols, "edge_type": kinds.astype(str)})
+    for name in weights:
+        values = pd.to_numeric(edges[name], errors="coerce").to_numpy(dtype=float)
+        table[name] = np.where(np.isnan(values), np.inf, values)
+    table = table.loc[table["row"] != table["col"]]
+    # One entry per pair; the kind is the same for every parallel edge (the
+    # layers give it), so it is part of the key.
+    table = table.groupby(["row", "col", "edge_type"], sort=True, as_index=False).min()
+
+    n_nodes = len(node_table)
+    index_dtype = (
+        np.int32 if max(n_nodes, len(table)) < np.iinfo(np.int32).max else np.int64
+    )
+    counts = np.bincount(table["row"].to_numpy(), minlength=n_nodes)
+    indptr = np.concatenate([[0], np.cumsum(counts)]).astype(index_dtype)
+
+    # First row of each layer; an empty layer starts where the next one does.
+    layers = node_table["layer"].to_numpy()
+    offsets: dict[str, int] = {}
+    start = n_nodes
+    for layer in reversed(MULTIMODAL_LAYERS):
+        found = np.flatnonzero(layers == layer)
+        start = int(found[0]) if len(found) else start
+        offsets[layer] = start
+
+    full_meta: dict[str, Any] = {
+        "format_version": MULTIMODAL_FORMAT_VERSION,
+        "layer": "multimodal",
+        "mode": "multimodal",
+        "dataset": None,
+        **dict(meta or {}),
+        "layer_offsets": {layer: offsets[layer] for layer in MULTIMODAL_LAYERS},
+        "layer_groups": {
+            group: list(members) for group, members in LAYER_GROUPS.items()
+        },
+        "weights": [{"name": name, "unit": unit} for name, unit in weights.items()],
+        "default_weight": default_weight,
+        "multimodalpy_version": _package_version(),
+    }
+    return NetworkMatrix(
+        indptr=indptr,
+        indices=table["col"].to_numpy().astype(index_dtype),
+        weights={name: table[name].to_numpy(dtype=np.float64) for name in weights},
+        nodes=node_table,
+        meta=full_meta,
+        edge_type=table["edge_type"].to_numpy(dtype=str),
+    )
+
+
+# ---------------------------------------------------------------------------
 # File: matrix.npz
 # ---------------------------------------------------------------------------
 def _node_id_array(values: pd.Series) -> np.ndarray:
