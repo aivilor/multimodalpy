@@ -759,7 +759,7 @@ def test_download_network_area_name_labels_a_boundaries_file(
     assert (tmp_path / "area_metropolitana.gpkg").exists()
 
 
-def test_download_network_outside_the_coverage_writes_nothing(
+def test_download_network_outside_the_coverage_has_no_province(
     tmp_path, own_area, backends
 ):
     far_away = gpd.GeoDataFrame(
@@ -767,10 +767,12 @@ def test_download_network_outside_the_coverage_writes_nothing(
     )
     path = tmp_path / "canarias.geojson"
     far_away.to_file(path)
-    with pytest.raises(ValueError, match="outside the area covered"):
-        network.download_network(boundaries_path=path, output_dir=tmp_path / "out")
-    assert not (tmp_path / "out").exists()
-    assert backends["osm"] == []
+    manifest = network.download_network(
+        boundaries_path=path, output_dir=tmp_path / "out"
+    )
+    assert manifest["area_name"] == "canarias"
+    assert manifest["provinces"] == []
+    assert len(backends["osm"]) == 1
 
 
 def test_download_network_needs_an_area(tmp_path, monkeypatch, backends):

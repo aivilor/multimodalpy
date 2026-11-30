@@ -91,7 +91,6 @@ def gtfs_calls(monkeypatch):
 # ---------------------------------------------------------------------------
 # The study area
 # ---------------------------------------------------------------------------
-@OUTSIDE
 @pytest.mark.parametrize(
     ("geometry", "name"),
     [(LISBON, "lisboa"), (BOGOTA, "bogota")],
@@ -110,7 +109,6 @@ def test_a_polygon_outside_spain_is_a_study_area(tmp_path, geometry, name):
     assert found.geometry.iloc[0].equals_exact(geometry, 1e-9)
 
 
-@OUTSIDE
 def test_a_polygon_barely_in_spain_has_no_province_and_says_so(tmp_path):
     # 2% of it in the Valencian municipality, the rest outside the file.
     study = box(729_800, 4_370_000, 739_800, 4_380_000)
@@ -160,7 +158,6 @@ def test_bus_outside_spain_without_feeds_is_explained(
     assert (tmp_path / "out" / "walking" / "edges.geojson").exists()
 
 
-@OUTSIDE
 def test_build_network_outside_spain(tmp_path, lisbon_streets):
     manifest = network.build_network(
         osm_pbf=lisbon_streets,
