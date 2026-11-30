@@ -29,6 +29,11 @@ extensions = [
     "myst_parser",
 ]
 
+# MyST: $...$ and $$...$$ maths, ::: fences, and anchors for the headings
+# (down to ###), so the Markdown files' "#section" links work here too.
+myst_enable_extensions = ["dollarmath", "colon_fence"]
+myst_heading_anchors = 3
+
 # Both .rst and .md source files are supported (MyST for Markdown).
 source_suffix = {
     ".rst": "restructuredtext",
@@ -41,6 +46,9 @@ exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
 # Docstrings are numpy-style throughout the codebase.
 napoleon_google_docstring = False
 napoleon_numpy_docstring = True
+# Dataclass attributes are documented by autodoc already; as :ivar: fields
+# the "Attributes" sections don't describe them a second time.
+napoleon_use_ivar = True
 
 autosummary_generate = True
 # Document only each public module's __all__, not its helpers.
@@ -51,6 +59,10 @@ autodoc_default_options = {
     "show-inheritance": True,
 }
 autodoc_typehints = "description"
+# OSMDownloadError is documented twice, in the public multimodalpy.network
+# (User Reference) and where it is defined, multimodalpy._overpass (Internals
+# Reference): a bare reference to it finds both, which is fine.
+suppress_warnings = ["ref.python"]
 
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),
@@ -62,10 +74,13 @@ intersphinx_mapping = {
 # -- Options for HTML output ----------------------------------------------
 
 html_theme = "pydata_sphinx_theme"
+html_title = f"multimodalpy {release}"
 html_theme_options = {
     "github_url": "https://github.com/aivilor/multimodalpy",
     "use_edit_page_button": True,
     "show_toc_level": 2,
+    # The sections of the documentation, in the top bar.
+    "header_links_before_dropdown": 7,
 }
 html_context = {
     "github_user": "aivilor",

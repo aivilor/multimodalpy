@@ -195,9 +195,11 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="multimodalpy",
         description=(
-            "Download the transport networks of a Spanish municipality, or of "
-            "your own study area, and write them to disk. To build them from "
-            "files you already have instead: multimodalpy build --help."
+            "Download the transport networks of a study area (a Spanish "
+            "municipality by name, or a polygon of your own anywhere), join "
+            "them into a multimodal network with --multimodal, and write them "
+            "to disk. To build them from files you already have instead: "
+            "multimodalpy build --help."
         ),
     )
     _add_area_options(parser)

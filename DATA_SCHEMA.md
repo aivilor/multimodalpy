@@ -608,7 +608,7 @@ to the same walking node, so changing between them costs only the wait.
 - **Weight = scenario.** `weight` is one of the scenarios above, `tts_m` by
   default; cutoffs and thresholds are minutes for a time and metres for a
   length. `shortest_path()` gives the time and length of the same period:
-  `tts_m_mor` or `tts_md_mor` with `length_mor`, `length_mor` with `tts_m_mor`
+  `tts_m_pam` or `tts_md_pam` with `length_pam`, `length_pam` with `tts_m_pam`
   (the mean), `tts_m` with `length`.
 - **Isochrones** draw the walking edges reached, by any means; `n_nodes` counts
   walking nodes.

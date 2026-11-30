@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://multimodalpy.readthedocs.io
+    about: Getting Started, the User Guide, the tutorials and the API reference.

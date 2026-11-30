@@ -1,19 +1,28 @@
-"""multimodalpy: transport networks for Spanish municipalities.
+"""multimodalpy: multimodal transport networks for any study area.
 
 Download the walking, bike and driving networks (OpenStreetMap) and the bus
-and train networks (official GTFS feeds) of a municipality, standardized and
-written to disk, and analyse them::
+and train networks (GTFS feeds) of a study area, standardized and written to
+disk, join them into one multimodal network, and analyse them::
 
     import multimodalpy as mmp
 
-    mmp.download_network("Valencia", modes=["walking", "bike"], output_dir="output")
-    areas = mmp.isochrones("output", origins=(-0.3763, 39.4699), cutoffs=[5, 10],
-                           mode="walking")
+    mmp.download_network(
+        "Valencia",
+        modes=["walking", "bus", "train"],
+        gtfs_service_date="2026-12-02",
+        multimodal=True,
+        output_dir="output",
+    )
+    areas = mmp.isochrones("output/multimodal", origins=(-0.3763, 39.4699),
+                           cutoffs=[15, 30], weight="tts_m_pam")
+
+The study area is a polygon of your own anywhere or, in Spain, the name of a
+municipality, whose official feeds come from the National Access Point.
 
 Public modules:
     - network  : download_network(), build_network() (from local files) and
                  the in-memory downloads.
-    - area     : find_area(), the municipality's boundary.
+    - area     : find_area(), the study area's boundary.
     - io       : read_matrix() and read_graph(), to read the files written.
     - analysis : isochrones(), shortest_path() and the other network analyses.
 

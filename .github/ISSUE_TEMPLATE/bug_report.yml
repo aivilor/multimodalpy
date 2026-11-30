@@ -1,0 +1,43 @@
+name: Bug report
+description: Something in multimodalpy does not work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please check the [documentation](https://multimodalpy.readthedocs.io)
+        and the [open issues](https://github.com/aivilor/multimodalpy/issues) first.
+        Never paste your NAP API key here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Code to reproduce it
+      description: The smallest call that shows the problem (study area, modes, options).
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Error or output
+      description: The full traceback or warning, and the manifest's `failed_modes`, `gtfs_status` or `gtfs_report` if they matter.
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: "Output of: python -c \"import multimodalpy, osmnx, sys; print(multimodalpy.__version__, osmnx.__version__, sys.version)\""
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: e.g. macOS 15, Ubuntu 24.04, Windows 11

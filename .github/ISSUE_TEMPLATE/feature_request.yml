@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest something multimodalpy could do.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you want to do
+      description: The analysis or data you are working with, and what is missing or hard today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: An idea of the call or the output, if you have one.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: How you work around it now, or other tools that do it.
