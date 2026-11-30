@@ -47,9 +47,6 @@ OPTIONS: dict[str, Any] = {
     },
 }
 
-BRANCH_2 = pytest.mark.xfail(
-    strict=True, reason="branch 2: GTFS segment length along the shape"
-)
 BRANCH_4 = pytest.mark.xfail(
     strict=True, reason="branch 4: build the multimodal network"
 )
@@ -280,9 +277,8 @@ def test_test_network_builds_with_the_current_library(builds):
 
 
 # ---------------------------------------------------------------------------
-# Branch 2: GTFS segment length
+# GTFS segment length (branch 2)
 # ---------------------------------------------------------------------------
-@BRANCH_2
 def test_gtfs_segments_are_measured_along_the_shape(builds):
     folder = builds.single()
     for segment in EXPECTED["gtfs_segments"]:
@@ -297,7 +293,6 @@ def test_gtfs_segments_are_measured_along_the_shape(builds):
         assert row.iloc[0]["len_src"] == segment["len_src"]
 
 
-@BRANCH_2
 def test_gtfs_edge_geometry_follows_the_shape(builds):
     """bus_a line 1 bends north between A2 and A3: so does its edge."""
     edges = _gtfs_edges(builds.single(), "bus_a")

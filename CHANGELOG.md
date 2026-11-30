@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- GTFS edges have a `length` in metres, measured along the trips' shape
+  (`shapes.txt`) between the two stops, or in a straight line where the feed
+  has no shape for the trip or a stop is more than 100 m from it; `len_src`
+  says which (`shape` or `straight`). A line that passes the same stop twice is
+  measured in the order of its calls. The multimodal network needs this length.
+- Version 2 of the matrix format, for the multimodal network: the
+  supra-adjacency matrix of its five layers (walking, bus, train, bike,
+  driving), each in a contiguous block of rows (`layer_offsets` in `meta`),
+  the vehicle group of each layer (`layer_groups`) and an `edge_type` per edge
+  (`street`, `transit`, `board`, `alight`, `park`). `read_matrix()` reads
+  versions 1 and 2; the networks of one mode are still written as version 1.
+
+### Changed
+- The geometry of a GTFS edge follows the trips' shape between its two stops
+  when the feed has shapes, instead of a straight line. Which edges are kept in
+  the study area does not change: it is still decided on the straight segment.
+
 ## [0.7.0] - 2026-11-26
 
 A review of the code before the multimodal network (1.0.0), and

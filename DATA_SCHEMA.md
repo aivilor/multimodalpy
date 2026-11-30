@@ -317,7 +317,27 @@ says how many there were in the study area.
 | `route_sh` | `route_short_name` | Short route name (e.g. `"L1"`) |
 | `route_ln` | `route_long_name` | Long route name |
 | `route_type` | — | GTFS `route_type` of the route, a number: 3 bus, 1 metro, 0 tram, 2 rail, or an extended code (e.g. 109 suburban railway). A feed can mix modes; each edge keeps its own |
-| `geometry` | — | Edge geometry |
+| `length` | — | Length of the segment in metres: along the trips' shape where the feed has one (see [Length](#length)), otherwise in a straight line between the stops |
+| `len_src` | `length_source` | Where `length` comes from: `shape` or `straight` |
+| `geometry` | — | The piece of the trips' shape between the two stops, or a straight line where `len_src` is `straight` |
+
+### Length
+
+A feed may draw the path of its trips in `shapes.txt` (optional in GTFS). The
+two stops of a segment are placed on its trip's shape, in the order the trip
+calls at them, so a line that passes the same stop twice (a circular route)
+puts each call on the right pass; `length` is the distance along the shape
+between them. Trips that share a shape and stops are measured once. When the
+trips of an edge follow different shapes, `length` is the median of their
+segment lengths and the geometry is the most common piece.
+
+The length is measured in a straight line between the stops (`len_src` is
+`straight`) when the trip has no shape, its `shape_id` is not in
+`shapes.txt`, a stop is more than 100 m from the shape (the shape is then
+probably not the trip's path there), or both stops fall on the same point of
+the shape. `shape_dist_traveled` is not used: feeds give it in different
+units. The study area is tested on the straight segment, as for the schedule,
+so drawing edges along their shapes does not change which edges are kept.
 
 ### Whole day
 
@@ -488,8 +508,9 @@ A `.npz` file is a zip of NumPy arrays, each under a key:
 | `node_id` | integer (OSM) / text (GTFS) | The `node_id` of each row, as in the `nodes` layer. |
 | `node_x`, `node_y` | float64 | Node position, in the CRS given in `meta`. |
 | `node_in_area` | boolean | `false` for GTFS stops outside the study area (see below). |
-| `node_layer` | text | Network of the node: `walking`, `bike`, `driving`, `bus/<dataset>` or `train/<dataset>`. |
+| `node_layer` | text | Network of the node: `walking`, `bike`, `driving`, `bus/<dataset>` or `train/<dataset>`; in the [multimodal network](#multimodal-network-matrix), its layer. |
 | `meta` | text | JSON metadata, see below. |
+| `edge_type` | text | Multimodal network only: kind of each edge, aligned with `indices` (see below). |
 
 No array holds Python objects, so the file is read without pickle.
 
@@ -549,7 +570,7 @@ A GTFS matrix only has the weights present in its edge layer.
 
 | Field | Content |
 |---|---|
-| `format_version` | Version of this layout, currently 1. |
+| `format_version` | Version of this layout: 1 for the networks of one mode, 2 for the multimodal network. |
 | `layer`, `mode`, `dataset` | Network of the file (`dataset` is `null` for OSM). |
 | `area` | Municipality name passed to `download_network()`. |
 | `crs` | CRS of `node_x` / `node_y`, the `crs` passed to `download_network()`. |
@@ -559,11 +580,53 @@ A GTFS matrix only has the weights present in its edge layer.
 | `gtfs_period_codes` | GTFS only: code of each period in the weight names, e.g. `{"peak_am": "pam", "peak_pm": "ppm", "rest_of_day": "rod"}`. |
 | `gtfs_hour_range` | GTFS only: the `gtfs_hour_range` passed to `download_network()`, or `null`. |
 | `gtfs_service_date` | GTFS only: the `gtfs_service_date` the trip counts are of (`"2026-11-25"`), or `null` when they cover the feed's whole calendar. |
+| `layer_offsets` | Multimodal network only: first row of each layer, e.g. `{"walking": 0, "bus": 5120, "train": 6300, "bike": 6420, "driving": 11200}`. |
+| `layer_groups` | Multimodal network only: the layers of each vehicle group. |
 | `multimodalpy_version` | Version that wrote the file. |
 
-A newer `format_version` is rejected when reading instead of being misread.
-Later versions may add arrays (for the multimodal network, e.g. an `edge_type`
-per edge), which older readers simply ignore.
+A newer `format_version` is rejected when reading instead of being misread:
+multimodalpy 1.0.0 reads versions 1 and 2. The networks of one mode are still
+written as version 1, so older versions of multimodalpy read them.
+
+### Multimodal network matrix
+
+The multimodal network (`multimodal/matrix.npz`, format version 2) is the
+**supra-adjacency matrix** of a multilayer network (Kivelä et al. 2014): every
+node of every layer is a row, and the edges between layers (boarding,
+alighting, parking) sit outside the diagonal blocks. It has the same arrays as
+any other matrix, plus `edge_type`, and its weights are the scenarios of the
+multimodal network.
+
+**Layers and rows.** Five layers, always in this order and each in one
+contiguous block of rows: `walking`, `bus`, `train`, `bike`, `driving`.
+`meta["layer_offsets"]` gives the first row of each (a layer with no nodes
+starts where the next one does), so the rows of a layer are from its offset to
+the next layer's. A street node is in every street layer it belongs to (the
+same OSM `node_id` in `walking` and `driving`, two rows); a transit node is a
+stop and a line, `<dataset>:<route_id>:<stop_id>`. `node_id` is text, because
+the layers mix OSM numbers and GTFS ids.
+
+**Vehicle groups.** `meta["layer_groups"]` is `{"none": ["walking", "bus",
+"train"], "bike": ["bike"], "car": ["driving"]}`: where the traveller has a
+vehicle. A path only goes from a vehicle group to `none` (by parking), never
+back, so the matrix is block lower-triangular by group.
+
+**Edge types.** Given by the layers each edge joins; no other pair of layers
+is joined:
+
+| `edge_type` | From | To |
+|---|---|---|
+| `street` | a street layer | the same layer |
+| `transit` | `bus` or `train` | the same layer (the same line) |
+| `board` | `walking` | `bus` or `train` |
+| `alight` | `bus` or `train` | `walking` |
+| `park` | `bike` or `driving` | `walking`, at the same node |
+
+There is no edge from walking to a vehicle (a parked vehicle is not picked up
+again in the stored network), between bus and train, between bike and driving,
+or between two lines: a transfer is alight → walk → board. Parallel edges keep
+the minimum of each weight, as in any matrix; zero weights (the length of
+parking) are edges.
 
 ### Reading
 

@@ -488,10 +488,12 @@ def test_short_names_fit_the_shapefile_and_are_unique(periods):
 
 
 def test_default_columns_are_unchanged():
-    """The columns kept with the default periods (route_type since 0.7.0)."""
+    """The columns kept with the default periods (route_type since 0.7.0,
+    length and length_source since 1.0.0)."""
     expected = [
         "edge_id", "from_node", "to_node", "route_id", "route_short_name",
-        "route_long_name", "route_type", "trip_count", "travel_time_seconds_mean",
+        "route_long_name", "route_type", "length", "length_source",
+        "trip_count", "travel_time_seconds_mean",
         "travel_time_seconds_median", "travel_time_seconds_min",
         "travel_time_seconds_max",
         "travel_time_seconds_mean_peak_am", "travel_time_seconds_mean_peak_pm",
@@ -1568,3 +1570,222 @@ def test_download_gtfs_refuses_local_feeds(tmp_path, user_feeds):
             feeds=[user_feeds["url"], user_feeds["local"]],
         )
     assert user_feeds["asked"] == []  # refused before downloading anything
+
+
+# ---------------------------------------------------------------------------
+# Shapes, segment lengths and departures (for the multimodal network)
+# ---------------------------------------------------------------------------
+def _folder_feed(folder, **tables):
+    """A GTFS feed as a folder: ``tables`` maps a table name (``stops``)
+    to its rows, the header first. Adds a weekday calendar."""
+    folder.mkdir(parents=True, exist_ok=True)
+    tables.setdefault(
+        "calendar",
+        [
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
+            "start_date,end_date",
+            "WD,1,1,1,1,1,0,0,20260101,20261231",
+        ],
+    )
+    for name, rows in tables.items():
+        (folder / f"{name}.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return folder
+
+
+def test_read_gtfs_shapes(tmp_path):
+    feed = _folder_feed(
+        tmp_path / "feed",
+        shapes=[
+            "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence",
+            "S1,39.47,-0.38,2",  # out of order in the file
+            "S1,39.46,-0.39,1",
+            "S1,39.47,-0.38,3",  # repeated point
+            "S1,39.48,-0.37,10",
+            "S2,39.40,-0.30,1",  # a single place: not a line
+            "S2,39.40,-0.30,2",
+            "S3,bad,-0.30,1",
+            "S3,39.40,-0.31,2",
+        ],
+    )
+    shapes = _gtfs.read_gtfs_shapes(feed)
+    assert list(shapes) == ["S1"]
+    assert list(shapes["S1"].coords) == [(-0.39, 39.46), (-0.38, 39.47), (-0.37, 39.48)]
+
+
+def test_read_gtfs_shapes_without_shapes_file(tmp_path, feed):
+    assert _gtfs.read_gtfs_shapes(feed) == {}
+    assert _gtfs.read_gtfs_shapes(_folder_feed(tmp_path / "plain")) == {}
+
+
+def _shape_feed(folder, stops, trips, shapes):
+    """A feed of one route per trip: ``stops`` {id: (lon, lat)}, ``trips``
+    [(trip_id, shape_id, [stop ids])] two minutes apart from 08:00, and
+    ``shapes`` {shape_id: [(lon, lat), ...]}."""
+    stop_times = ["trip_id,arrival_time,departure_time,stop_id,stop_sequence"]
+    for trip_id, _, calls in trips:
+        for seq, stop in enumerate(calls, start=1):
+            clock = f"08:{2 * seq:02d}:00"
+            stop_times.append(f"{trip_id},{clock},{clock},{stop},{seq}")
+    return _folder_feed(
+        folder,
+        stops=["stop_id,stop_name,stop_lat,stop_lon"]
+        + [f"{sid},{sid},{lat},{lon}" for sid, (lon, lat) in stops.items()],
+        routes=["route_id,route_short_name,route_long_name,route_type"]
+        + [f"R_{trip_id},{trip_id},Line {trip_id},3" for trip_id, _, _ in trips],
+        trips=["route_id,service_id,trip_id,shape_id"]
+        + [f"R_{trip_id},WD,{trip_id},{shape}" for trip_id, shape, _ in trips],
+        stop_times=stop_times,
+        shapes=["shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence"]
+        + [
+            f"{shape_id},{lat},{lon},{seq}"
+            for shape_id, points in shapes.items()
+            for seq, (lon, lat) in enumerate(points, start=1)
+        ],
+    )
+
+
+def _shape_edges(feed):
+    _, edges, _ = _gtfs.normalize_gtfs_feed(
+        feed, dataset_name="ds", layer_id="ds", include_schedule_table=False
+    )
+    return edges.set_index(["route_id", "from_node", "to_node"])
+
+
+def _metres(a, b):
+    import geopandas as gpd
+    from shapely.geometry import Point
+
+    points = gpd.GeoSeries([Point(a), Point(b)], crs=4326)
+    points = points.to_crs(points.estimate_utm_crs())
+    return points.iloc[0].distance(points.iloc[1])
+
+
+def test_a_line_that_passes_a_stop_twice_is_measured_in_order(tmp_path):
+    """Round a block and on: S0 is called at the start and after the loop.
+    Measured forward along the shape, the second S0 is the end of the loop,
+    not its start."""
+    corners = {
+        "S0": (-0.40, 39.45),
+        "S1": (-0.39, 39.45),
+        "S2": (-0.39, 39.46),
+        "S3": (-0.40, 39.46),
+        "S4": (-0.41, 39.45),
+    }
+    path = ["S0", "S1", "S2", "S3", "S0", "S4"]
+    feed = _shape_feed(
+        tmp_path / "loop",
+        corners,
+        [("t", "loop", path)],
+        {"loop": [corners[s] for s in path]},
+    )
+    edges = _shape_edges(feed)
+    for a, b in zip(path, path[1:], strict=False):
+        edge = edges.loc[("R_t", a, b)]
+        assert edge["length_source"] == "shape"
+        assert edge["length"] == pytest.approx(
+            _metres(corners[a], corners[b]), rel=1e-3
+        )
+
+
+def test_a_shape_far_from_the_stops_is_not_used(tmp_path):
+    """The shape runs about 220 m north of the stops: straight instead."""
+    stops = {"A": (-0.40, 39.45), "B": (-0.39, 39.45)}
+    feed = _shape_feed(
+        tmp_path / "far",
+        stops,
+        [("t", "north", ["A", "B"])],
+        {"north": [(-0.40, 39.452), (-0.395, 39.47), (-0.39, 39.452)]},
+    )
+    edge = _shape_edges(feed).loc[("R_t", "A", "B")]
+    assert edge["length_source"] == "straight"
+    assert edge["length"] == pytest.approx(_metres(stops["A"], stops["B"]), rel=1e-6)
+    assert len(edge["geometry"].coords) == 2
+
+
+def test_trips_without_a_shape_are_measured_straight(tmp_path):
+    """In a feed with shapes, a trip without one (or with an unknown one)
+    gives a straight edge; one with a bent shape is longer than straight."""
+    stops = {"A": (-0.40, 39.45), "B": (-0.39, 39.45)}
+    bend = [(-0.40, 39.45), (-0.395, 39.4505), (-0.39, 39.45)]
+    feed = _shape_feed(
+        tmp_path / "mixed",
+        stops,
+        [
+            ("bent", "bend", ["A", "B"]),
+            ("none", "", ["A", "B"]),
+            ("lost", "x", ["A", "B"]),
+        ],
+        {"bend": bend},
+    )
+    edges = _shape_edges(feed)
+    straight = _metres(stops["A"], stops["B"])
+    assert edges.loc[("R_bent", "A", "B"), "length_source"] == "shape"
+    assert edges.loc[("R_bent", "A", "B"), "length"] == pytest.approx(
+        _metres(bend[0], bend[1]) + _metres(bend[1], bend[2]), rel=1e-3
+    )
+    assert edges.loc[("R_bent", "A", "B"), "length"] > straight
+    assert len(edges.loc[("R_bent", "A", "B"), "geometry"].coords) == 3
+    for route in ("R_none", "R_lost"):
+        assert edges.loc[(route, "A", "B"), "length_source"] == "straight"
+        assert edges.loc[(route, "A", "B"), "length"] == pytest.approx(straight)
+
+
+def test_feeds_without_shapes_get_straight_lengths(feed):
+    edges = _shape_edges(feed)
+    assert set(edges["length_source"]) == {"straight"}
+    edge = edges.loc[("R1", "A", "B")]
+    assert edge["length"] == pytest.approx(_metres((-0.42, 39.45), (-0.41, 39.46)))
+
+
+def test_departures_of_each_line_from_each_stop():
+    """The bus_a feed of the multimodal test network (its README has the
+    table): line C calls at A2 twice per trip but each trip counts once,
+    and no trip departs from the last stop of a line."""
+    from pathlib import Path
+
+    feed = Path(__file__).parent / "fixtures" / "multimodal_toy" / "gtfs" / "bus_a"
+    found: list[pd.DataFrame] = []
+    _gtfs.normalize_gtfs_feed(
+        feed,
+        dataset_name="bus_a",
+        layer_id="bus_a",
+        hour_range=(6, 10),
+        peak_periods={"morning": (7, 9)},
+        service_date=_gtfs.parse_service_date("2026-11-25"),
+        include_schedule_table=False,
+        departures=found,
+    )
+    (table,) = found
+    assert list(table.columns) == ["route_id", "stop_id", "period", "departures"]
+    counts = {
+        (row.route_id, row.stop_id, row.period): row.departures
+        for row in table.itertuples()
+    }
+    expected = {}
+    for stop in ("A1", "A2", "A3"):
+        expected |= {
+            ("1", stop, "mor"): 4,
+            ("1", stop, "rod"): 2,
+            ("1", stop, "day"): 6,
+        }
+    for stop in ("A2", "A3", "A5"):
+        expected |= {("C", stop, "mor"): 2, ("C", stop, "day"): 2}
+    assert counts == expected
+    assert str(table["departures"].dtype) == "Int64"
+
+
+def test_departures_reach_the_processed_feeds(tmp_path, feed):
+    import geopandas as gpd
+
+    boundary = gpd.GeoDataFrame(geometry=[AREA], crs="EPSG:4326")
+    results = _gtfs.process_gtfs_feeds(
+        [(feed, "ds", None)], boundary, modes=[1], report=[]
+    )
+    departures = results["ds"]["departures"]
+    day = departures[departures["period"] == "day"].set_index(["route_id", "stop_id"])
+    # R1: t1 leaves A and B, t2 leaves A; t4 crosses the area from W.
+    assert day.loc[("R1", "A"), "departures"] == 2
+    assert day.loc[("R1", "B"), "departures"] == 1
+    assert ("R1", "C") not in day.index
+    assert day.loc[("R3", "W"), "departures"] == 1
+    assert ("R4", "X") not in day.index  # entirely outside the area
