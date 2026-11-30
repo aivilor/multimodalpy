@@ -1,0 +1,38 @@
+{
+ "type": "FeatureCollection",
+ "features": [
+  {
+   "type": "Feature",
+   "properties": {
+    "area_name": "Toy"
+   },
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       -0.39,
+       39.465
+      ],
+      [
+       -0.33,
+       39.465
+      ],
+      [
+       -0.33,
+       39.485
+      ],
+      [
+       -0.39,
+       39.485
+      ],
+      [
+       -0.39,
+       39.465
+      ]
+     ]
+    ]
+   }
+  }
+ ]
+}

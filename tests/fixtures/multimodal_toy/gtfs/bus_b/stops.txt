@@ -1,0 +1,5 @@
+stop_id,stop_name,stop_lat,stop_lon
+B1,Stop B1,39.47,-0.36
+B2,Stop B2,39.475,-0.36
+B3,Stop B3,39.475,-0.35
+B4,Stop B4,39.475,-0.342
