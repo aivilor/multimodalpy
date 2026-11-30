@@ -508,7 +508,7 @@ listing them and what happened to every network), also saved as
 
 `download_network`, `build_network`, `find_area`, `read_matrix`, `read_graph`,
 `isochrones` and `shortest_path` are also available from the package itself (`multimodalpy.find_area`). See the
-[API reference](https://multimodalpy.readthedocs.io/en/latest/api.html).
+[API reference](https://multimodalpy.readthedocs.io/en/latest/user-reference.html).
 
 ## How it works
 
