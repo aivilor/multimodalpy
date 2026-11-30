@@ -8,14 +8,15 @@ standardizes its transport networks, one layer per mode: walking, cycling and
 driving from OpenStreetMap, and bus and train from the official GTFS feeds of
 Spain's National Access Point (NAP). The layers share the same column names and
 are written as GeoJSON, Shapefile, GeoPackage, NetworkX graphs or sparse
-matrices for shortest-path calculations. On the walking, cycling and driving
-networks it also computes isochrones and shortest paths
+matrices for shortest-path calculations. On the walking, cycling, driving and
+multimodal networks it also computes isochrones and shortest paths
 (`multimodalpy.analysis`).
 
 Only Spain is supported: a municipality or a study area of your own, in
 peninsular Spain, the Balearic Islands, Ceuta or Melilla (not the Canary
-Islands). Each mode is exported as its own network; linking them
-into a single multimodal network is planned but not implemented yet.
+Islands). Each mode is exported as its own network and, with
+`multimodal=True`, all of them are also joined into one multimodal network
+(walking to and from stops, waiting, transfers, parking a bike or a car).
 
 ## Installation
 

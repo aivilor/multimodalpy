@@ -14,7 +14,16 @@ if TYPE_CHECKING:
 
     from .._matrix import NetworkMatrix
 
-from ._common import check_network_mode, cutoff_values, snap_points, weight_unit
+from ._common import (
+    check_network_mode,
+    cutoff_values,
+    measure_weights,
+    plan_query,
+    point_layer,
+    resolve_weight,
+    snap_points,
+    weight_unit,
+)
 
 #: Upper bound on the cells of one Dijkstra batch (origins x nodes): costs
 #: (float64) and predecessors (int32) take about 12 bytes per cell, so this
@@ -89,7 +98,8 @@ def shortest_path(
     threshold: float | None,
     *,
     mode: str | None = None,
-    weight: str = "tts",
+    weight: str | None = None,
+    vehicles: dict[str, Any] | None = None,
     max_snap_distance: float = 250.0,
     geometry: bool = True,
 ) -> gpd.GeoDataFrame:
@@ -102,7 +112,8 @@ def shortest_path(
 
         - the output folder of :func:`multimodalpy.download_network` together
           with ``mode`` (e.g. ``"output"``, ``mode="walking"``);
-        - a network folder (``"output/walking"``);
+        - a network folder (``"output/walking"``), or the multimodal
+          network's (``"output/multimodal"``, or ``mode="multimodal"``);
         - a ``matrix.npz``, ``graph.json`` or ``.gpkg`` file (the GeoPackage
           needs ``mode``);
         - the result of :func:`multimodalpy.read_matrix` or
@@ -116,17 +127,32 @@ def shortest_path(
         in the network's CRS, is snapped to the nearest node that can start
         a path (an origin) or end one (a destination); see
         ``max_snap_distance``. A tuple of two numbers is always read as one
-        coordinate. Every origin is paired with every destination.
+        coordinate. Every origin is paired with every destination. On the
+        multimodal network, paths start and end on foot: at nodes of the
+        walking layer.
     threshold : float or None
-        The longest path to keep: in **minutes** with ``weight="tts"`` and
-        in **metres** with ``weight="length"``. Pairs beyond it, or with no
-        path at all, are left out. ``None`` keeps every pair with a path.
+        The longest path to keep: in **minutes** with a travel time
+        (``"tts"``, ``"tts_m_mor"``...) and in **metres** with a length.
+        Pairs beyond it, or with no path at all, are left out. ``None``
+        keeps every pair with a path.
     mode : str, optional
         ``"walking"``, ``"bike"`` or ``"driving"``. Needed when ``network`` is
         an output folder holding several networks, or a GeoPackage.
-    weight : str
+    weight : str, optional
         What the path minimises: ``"tts"`` (travel time, the default) or
-        ``"length"`` (distance).
+        ``"length"`` (distance). On the multimodal network, a scenario:
+        ``"tts_m"`` (mean travel time over the day, the default),
+        ``"tts_md"`` (median), ``"tts_m_<period>"``, ``"tts_md_<period>"``,
+        ``"length"`` or ``"length_<period>"`` (see DATA_SCHEMA.md).
+    vehicles : dict, optional
+        Multimodal network only: a bike or car of one's own, as
+        ``{vehicle: where}`` with ``vehicle`` ``"bike"`` or ``"driving"``
+        and ``where`` either ``"origin"`` (it waits at every origin, so the
+        path may start riding or driving it) or a ``node_id`` or coordinate
+        where it is parked (walking there and picking it up becomes
+        possible). Either way it is parked at a node it shares with the
+        walking network before the destination, reached on foot. Without it
+        no vehicle is used: on foot and by bus and train only.
     max_snap_distance : float
         For points given as coordinates: the furthest, in metres, the
         nearest suitable network node may be. Further away, a ``ValueError``
@@ -151,9 +177,12 @@ def shortest_path(
           the same node).
 
         Both ``time_min`` and ``length_m`` are given whatever ``weight`` is,
-        e.g. the metres of the fastest path. A measure the network does not
-        have (a :func:`multimodalpy.read_matrix` result holds one weight) is
-        left empty.
+        e.g. the metres of the fastest path. On the multimodal network they
+        are those of the same period as ``weight``: ``tts_md_mor`` gives
+        ``length_mor`` metres, and ``length_mor`` gives ``tts_m_mor`` minutes
+        (the mean). A measure the network does not have (a
+        :func:`multimodalpy.read_matrix` result holds one weight) is left
+        empty.
 
     Raises
     ------
@@ -161,7 +190,7 @@ def shortest_path(
         For invalid arguments, an unknown ``node_id``, or a coordinate
         further than ``max_snap_distance`` from the network.
     NotImplementedError
-        For bus and train networks, which need the multimodal network.
+        For a bus or train network alone: use the multimodal network.
     FileNotFoundError
         If no network is found at the given path.
 
@@ -181,9 +210,11 @@ def shortest_path(
     lines between their nodes; since multimodalpy makes a node of every
     vertex of a street, this follows the street geometry.
 
-    Only walking, bike and driving networks are supported. A bus or train
-    network alone has no walking access, waiting times or transfers; shortest
-    paths on it will come with the multimodal network.
+    On the multimodal network, a path starts on foot and may board and
+    leave buses and trains (waiting half the time between departures of the
+    line); ``n_edges`` counts boarding and leaving as edges, and the line
+    passes through the stops. A bus or train network alone has no walking
+    access, waiting times or transfers: it is refused.
 
     Examples
     --------
@@ -213,48 +244,76 @@ def shortest_path(
 
     matrix = load_network_matrix(network, mode=mode)
     check_network_mode(matrix, "Shortest paths")
+    weight = resolve_weight(matrix, weight)
     unit = weight_unit(matrix, weight)
     limit = np.inf if threshold is None else cutoff_values(threshold, unit)[1][0]
-    origin_rows = snap_points(matrix, origins, max_snap_distance, role="origin")
+    # On the multimodal network, paths start and end on foot.
+    layer = point_layer(matrix)
+    query = plan_query(matrix, origins, vehicles, max_snap_distance)
+    matrix, origin_rows = query.matrix, query.origins
     destination_rows = snap_points(
-        matrix, destinations, max_snap_distance, role="destination"
+        matrix, destinations, max_snap_distance, role="destination", layer=layer
     )
 
     n_nodes = matrix.n_nodes
     keys = _edge_keys(matrix)
     # Seconds for the time, metres for the length; missing ones stay NaN.
+    sources_of = measure_weights(matrix, weight)
     measures = {
-        name: matrix.weights.get(source)
-        for name, source in (("time_min", "tts"), ("length_m", "length"))
+        "time_min": None
+        if sources_of["time"] is None
+        else matrix.weights[sources_of["time"]],
+        "length_m": None
+        if sources_of["length"] is None
+        else matrix.weights[sources_of["length"]],
     }
     scale = {"time_min": 1 / 60, "length_m": 1.0}
     node_xy = matrix.nodes[["x", "y"]].to_numpy(dtype=float)
     ids = matrix.nodes["node_id"].to_numpy()
 
-    unique_origins = np.unique(origin_rows)
-    per_origin: dict[int, dict[str, Any]] = {}
-    batch = max(1, _BATCH_CELLS // max(n_nodes, 1))
-    for start in range(0, len(unique_origins), batch):
-        rows = unique_origins[start : start + batch]
-        costs, predecessors = dijkstra(
-            matrix.to_scipy(weight),
-            directed=True,
-            indices=rows,
+    def paths(cost: np.ndarray, predecessor: np.ndarray) -> dict[str, Any]:
+        return _paths_from_origin(
+            cost,
+            predecessor,
+            destination_rows,
             limit=limit,
-            return_predecessors=True,
+            keys=keys,
+            n_nodes=n_nodes,
+            measures=measures,
+            scale=scale,
+            node_xy=node_xy if geometry else None,
         )
-        for row, cost, predecessor in zip(rows, costs, predecessors, strict=True):
-            per_origin[int(row)] = _paths_from_origin(
-                cost,
-                predecessor,
-                destination_rows,
+
+    # Each origin by the rows it starts from (with a vehicle waiting at the
+    # origin, its walking node and the vehicle's).
+    starts = [tuple(int(row) for row in source) for source in query.sources]
+    per_origin: dict[tuple[int, ...], dict[str, Any]] = {}
+    graph = matrix.to_scipy(weight)
+    if all(len(start) == 1 for start in starts):
+        unique_origins = np.unique([start[0] for start in starts])
+        batch = max(1, _BATCH_CELLS // max(n_nodes, 1))
+        for first in range(0, len(unique_origins), batch):
+            rows = unique_origins[first : first + batch]
+            costs, predecessors = dijkstra(
+                graph,
+                directed=True,
+                indices=rows,
                 limit=limit,
-                keys=keys,
-                n_nodes=n_nodes,
-                measures=measures,
-                scale=scale,
-                node_xy=node_xy if geometry else None,
+                return_predecessors=True,
             )
+            for row, cost, predecessor in zip(rows, costs, predecessors, strict=True):
+                per_origin[(int(row),)] = paths(cost, predecessor)
+    else:
+        for start in dict.fromkeys(starts):
+            cost, predecessor, _ = dijkstra(
+                graph,
+                directed=True,
+                indices=list(start),
+                limit=limit,
+                return_predecessors=True,
+                min_only=True,
+            )
+            per_origin[start] = paths(cost, predecessor)
 
     columns: dict[str, list[Any]] = {
         "origin": [],
@@ -264,8 +323,8 @@ def shortest_path(
         "n_edges": [],
         "geometry": [],
     }
-    for row in origin_rows:
-        found = per_origin[int(row)]
+    for row, start in zip(origin_rows, starts, strict=True):
+        found = per_origin[start]
         kept = found["kept"]
         columns["origin"].extend([ids[row]] * len(kept))
         columns["destination"].extend(ids[destination_rows[kept]])

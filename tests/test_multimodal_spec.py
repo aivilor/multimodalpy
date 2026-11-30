@@ -4,13 +4,13 @@ The network, its inputs and its expected result are in
 ``tests/fixtures/multimodal_toy/`` (see the README there). The expected result
 comes from the model's formulas, not from multimodalpy.
 
-The multimodal network is written over several branches. Tests for what is
-not written yet are marked ``xfail(strict=True)`` with the branch that makes
-them pass: each branch removes the marks of the tests it makes pass (with
-``strict``, a test that passes while still marked fails the run).
+The multimodal network was written over several branches. Tests for what
+was not written yet were marked ``xfail(strict=True)`` with the branch that
+made them pass, and each branch removed the marks of the tests it made pass;
+none is left.
 
-The query API used here (scenario names as ``weight``, ``vehicles``) is a
-proposal; branch 5 fixes it and adapts these tests if it changes.
+The queries take the scenario as ``weight`` and start and end on foot; a
+vehicle at the origin or parked elsewhere is given with ``vehicles``.
 """
 
 from __future__ import annotations
@@ -46,8 +46,6 @@ OPTIONS: dict[str, Any] = {
         for name, hours in EXPECTED["options"]["gtfs_peak_periods"].items()
     },
 }
-
-BRANCH_5 = pytest.mark.xfail(strict=True, reason="branch 5: multimodal queries")
 
 
 # ---------------------------------------------------------------------------
@@ -88,8 +86,7 @@ class Builds:
     """The builds the tests share, made on first use.
 
     Built inside the tests rather than in pytest fixtures, so that a build that
-    fails (the multimodal one, until branch 4) fails the test, which
-    ``xfail`` expects, instead of erroring in the fixture.
+    fails fails the test instead of erroring in the fixture.
     """
 
     def __init__(self, root: Path) -> None:
@@ -471,7 +468,6 @@ PAIRS = [
 ]
 
 
-@BRANCH_5
 @pytest.mark.parametrize(
     "scenario", ["tts_m_mor", "tts_md_mor", "tts_m_rod", "tts_m", "length"]
 )
@@ -496,7 +492,6 @@ def test_shortest_paths_on_foot_and_by_transit(builds, scenario):
             assert result["time_min"].iloc[0] * 60 == pytest.approx(expected, abs=TOL_S)
 
 
-@BRANCH_5
 def test_the_metro_is_faster_than_walking(builds):
     """The worked example of the README: 1010 -> 1013 in the morning."""
     from multimodalpy.analysis import shortest_path
@@ -508,7 +503,6 @@ def test_the_metro_is_faster_than_walking(builds):
     assert result["time_min"].iloc[0] * 60 == pytest.approx(480.0, abs=TOL_S)
 
 
-@BRANCH_5
 def test_a_car_at_the_origin(builds):
     from multimodalpy.analysis import shortest_path
 
@@ -528,7 +522,6 @@ def test_a_car_at_the_origin(builds):
     )
 
 
-@BRANCH_5
 def test_a_car_parked_elsewhere(builds):
     """The car waits at 1003: walk there, pick it up (no cost by default),
     drive, park. It can't be used anywhere else."""
@@ -553,7 +546,6 @@ def test_a_car_parked_elsewhere(builds):
         )
 
 
-@BRANCH_5
 def test_isochrone_reaches_further_by_metro(builds):
     """From 1010, 9 minutes in the morning reach 1013 by metro (8 min) but
     not 1003 (about 14.7 min)."""

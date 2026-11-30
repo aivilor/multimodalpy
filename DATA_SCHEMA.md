@@ -596,6 +596,38 @@ driving, or between two lines or feeds: a transfer is alight → walk → board,
 pays the walk and the new wait. Stops of two feeds on the same pavement connect
 to the same walking node, so changing between them costs only the wait.
 
+### Queries
+
+`isochrones()` and `shortest_path()` take the multimodal network
+(`output/multimodal`, or the output folder with `mode="multimodal"`):
+
+- **On foot at both ends.** Origins and destinations are nodes of the walking
+  layer: a `node_id` is a walking node (`1234` or `"1234"`), and a coordinate
+  snaps to the nearest walking node. Stops and the streets of other layers are
+  passed through, never started from or ended at.
+- **Weight = scenario.** `weight` is one of the scenarios above, `tts_m` by
+  default; cutoffs and thresholds are minutes for a time and metres for a
+  length. `shortest_path()` gives the time and length of the same period:
+  `tts_m_mor` or `tts_md_mor` with `length_mor`, `length_mor` with `tts_m_mor`
+  (the mean), `tts_m` with `length`.
+- **Isochrones** draw the walking edges reached, by any means; `n_nodes` counts
+  walking nodes.
+- **Vehicles.** Without `vehicles`, no bike or car of one's own is used: the
+  network has edges to park a vehicle but none to take one. `vehicles` adds it
+  for one query, as `{vehicle: where}` with `vehicle` `"bike"` or `"driving"`
+  (or a synonym):
+  - `"origin"`: the vehicle waits at every origin; the search also starts, at
+    no cost, from the nearest node of its layer (within `max_snap_distance`).
+  - a `node_id` or a coordinate: the vehicle is parked at that node, which must
+    be a node of both its layer and the walking one (a coordinate takes the
+    nearest such node). A pick-up edge walking → vehicle is added there, at no
+    cost, so the trip may walk to it and drive or ride on.
+
+  Either way the vehicle must be parked at a shared node (paying
+  `parking_seconds`) before the destination, which is reached on foot. In the
+  matrix, the pick-up edges of a query have `edge_type` `pick_up`; they are
+  never written to the files.
+
 ### Limits
 
 - **Frequencies, not timetables.** Passengers are assumed to arrive at random
@@ -610,6 +642,9 @@ to the same walking node, so changing between them costs only the wait.
   from one period into the next.
 - **Static street speeds**: no congestion, no turn penalties, no crowding.
 - **Parking** is allowed at every shared node, with one time for the whole area.
+- **A vehicle is not brought back**: a query does not require the bike or car
+  to end where it was found, and a vehicle left on the way can't be picked up
+  again.
 
 The model, its notation and the literature behind it are described in the
 documentation.
