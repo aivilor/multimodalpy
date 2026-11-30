@@ -33,6 +33,7 @@ from zipfile import BadZipFile, ZipFile
 if TYPE_CHECKING:
     import geopandas as gpd
     import pandas as pd
+    from shapely.geometry import LineString
 
 from ._boundaries import study_area_geometry
 from ._nap import download_gtfs_nap_zips
@@ -162,6 +163,42 @@ def _read_optional_gtfs_table(
         return read_gtfs_table(feed_path, table_name)
     except FileNotFoundError:
         return None
+
+
+def read_gtfs_shapes(feed_path: str | Path) -> dict[str, LineString]:
+    """Read the trip shapes of a feed (``shapes.txt``) as lines in EPSG:4326.
+
+    One line per ``shape_id``, through its points in ``shape_pt_sequence``
+    order. Points without valid coordinates are dropped, and so are shapes
+    left with fewer than two different points. A feed without
+    ``shapes.txt`` (it is optional) gives an empty dict.
+    """
+    import pandas as pd
+    from shapely.geometry import LineString
+
+    table = _read_optional_gtfs_table(feed_path, "shapes.txt")
+    columns = {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}
+    if table is None or table.empty or not columns <= set(table.columns):
+        return {}
+    points = pd.DataFrame(
+        {
+            "shape_id": table["shape_id"],
+            "lat": pd.to_numeric(table["shape_pt_lat"], errors="coerce"),
+            "lon": pd.to_numeric(table["shape_pt_lon"], errors="coerce"),
+            "seq": pd.to_numeric(table["shape_pt_sequence"], errors="coerce"),
+        }
+    ).dropna()
+    shapes: dict[str, LineString] = {}
+    for shape_id, group in points.sort_values(["shape_id", "seq"]).groupby(
+        "shape_id", sort=False
+    ):
+        coords = list(zip(group["lon"], group["lat"], strict=True))
+        # Repeated consecutive points add nothing and break nothing; a
+        # shape with a single place is not a line.
+        coords = [p for i, p in enumerate(coords) if i == 0 or p != coords[i - 1]]
+        if len(coords) >= 2:
+            shapes[str(shape_id)] = LineString(coords)
+    return shapes
 
 
 def _existing_columns(df: pd.DataFrame, columns: list[str]) -> list[str]:

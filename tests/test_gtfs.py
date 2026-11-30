@@ -1568,3 +1568,48 @@ def test_download_gtfs_refuses_local_feeds(tmp_path, user_feeds):
             feeds=[user_feeds["url"], user_feeds["local"]],
         )
     assert user_feeds["asked"] == []  # refused before downloading anything
+
+
+# ---------------------------------------------------------------------------
+# Shapes, segment lengths and departures (for the multimodal network)
+# ---------------------------------------------------------------------------
+def _folder_feed(folder, **tables):
+    """A GTFS feed as a folder: ``tables`` maps a table name (``stops``)
+    to its rows, the header first. Adds a weekday calendar."""
+    folder.mkdir(parents=True, exist_ok=True)
+    tables.setdefault(
+        "calendar",
+        [
+            "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,"
+            "start_date,end_date",
+            "WD,1,1,1,1,1,0,0,20260101,20261231",
+        ],
+    )
+    for name, rows in tables.items():
+        (folder / f"{name}.txt").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    return folder
+
+
+def test_read_gtfs_shapes(tmp_path):
+    feed = _folder_feed(
+        tmp_path / "feed",
+        shapes=[
+            "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence",
+            "S1,39.47,-0.38,2",  # out of order in the file
+            "S1,39.46,-0.39,1",
+            "S1,39.47,-0.38,3",  # repeated point
+            "S1,39.48,-0.37,10",
+            "S2,39.40,-0.30,1",  # a single place: not a line
+            "S2,39.40,-0.30,2",
+            "S3,bad,-0.30,1",
+            "S3,39.40,-0.31,2",
+        ],
+    )
+    shapes = _gtfs.read_gtfs_shapes(feed)
+    assert list(shapes) == ["S1"]
+    assert list(shapes["S1"].coords) == [(-0.39, 39.46), (-0.38, 39.47), (-0.37, 39.48)]
+
+
+def test_read_gtfs_shapes_without_shapes_file(tmp_path, feed):
+    assert _gtfs.read_gtfs_shapes(feed) == {}
+    assert _gtfs.read_gtfs_shapes(_folder_feed(tmp_path / "plain")) == {}
