@@ -35,11 +35,13 @@ def write_pbf(
     nodes=NODES,
     timestamp: str | None = TIMESTAMP,
     extras: bool = True,
+    node_tags: bool = True,
 ) -> Path:
     """Write ``ways`` (``WAYS`` rows) and ``nodes`` (``{id: (lat, lon)}``) as PBF.
 
     With ``extras``, also a building (a way without ``highway``) and a node
-    no way uses; node 100 gets a tag. Sorted by type and id, as Geofabrik's.
+    no way uses. With ``node_tags``, node 100 is a traffic light. Sorted by
+    type and id, as Geofabrik's.
     """
     header = osmium.io.Header()
     if timestamp:
@@ -50,7 +52,8 @@ def write_pbf(
     with osmium.SimpleWriter(str(path), header=header) as writer:
         for node_id in sorted(all_nodes):
             lat, lon = all_nodes[node_id]
-            tags = {"highway": "traffic_signals"} if node_id == 100 else {}
+            signals = node_tags and node_id == 100
+            tags = {"highway": "traffic_signals"} if signals else {}
             writer.add_node(
                 osmium.osm.mutable.Node(id=node_id, location=(lon, lat), tags=tags)
             )

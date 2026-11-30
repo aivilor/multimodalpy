@@ -74,14 +74,18 @@ PUBLIC_INSTANCES_URL = (
 
 
 class OSMDownloadError(RuntimeError):
-    """An OpenStreetMap network could not be downloaded from Overpass.
+    """An OpenStreetMap network could not be downloaded or built.
+
+    From Geofabrik (``osm_source="geofabrik"``), an Overpass server
+    (``"overpass"``) or the file of ``osm_pbf``.
 
     Attributes
     ----------
     mode : str
         The network that failed (``"walking"``, ``"bike"`` or ``"driving"``).
     server : str
-        Host name of the Overpass server.
+        Where the data came from: the host name of the Overpass server,
+        ``download.geofabrik.de``, or the OSM file.
     status_code : int or None
         HTTP status the server answered with, if any.
     transient : bool

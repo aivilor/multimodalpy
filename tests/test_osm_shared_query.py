@@ -27,8 +27,9 @@ def _node(i: int, j: int) -> int:
     return 100 + 10 * i + j
 
 
+# With the 7 decimals of OSM data (Overpass, PBF files).
 NODES = {
-    _node(i, j): (39.464 + 0.004 * i, -0.406 + 0.004 * j)
+    _node(i, j): (round(39.464 + 0.004 * i, 7), round(-0.406 + 0.004 * j, 7))
     for i in range(4)
     for j in range(4)
 }
@@ -79,6 +80,15 @@ def _answer(network_types: set[str]) -> dict:
 @pytest.fixture
 def server(monkeypatch):
     """Fake Overpass server; records each query and the types it asked for."""
+    return fake_overpass_server(monkeypatch)
+
+
+def fake_overpass_server(monkeypatch) -> dict:
+    """Answer osmnx's Overpass queries with ``WAYS``; return the server state.
+
+    ``queries`` lists each query and the network types it asked for; set
+    ``fail`` to an exception to fail them, or narrow ``serves``.
+    """
     from osmnx import _overpass as ox_overpass
 
     by_filter = {ox_overpass._get_network_filter(nt): nt for nt in MODES}

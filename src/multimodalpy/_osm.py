@@ -31,10 +31,12 @@ from __future__ import annotations
 import json
 import logging
 import re
+import tempfile
 import warnings
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
@@ -46,6 +48,7 @@ from ._overpass import (
     OSMDownloadError,
     call_overpass,
     overpass_error,
+    overpass_server,
     overpass_settings,
 )
 from ._text import normalize_name
@@ -1366,6 +1369,43 @@ class _SharedDownload:
         nx.set_node_attributes(graph, values=street_counts, name="street_count")
         return graph
 
+    def error(self, exc: BaseException, mode: str) -> OSMDownloadError | None:
+        """Return the error for a failure to build ``mode``'s network, or ``None``."""
+        return overpass_error(exc, mode)
+
+
+class _PbfDownload(_SharedDownload):
+    """The networks of every mode from the streets read from a PBF file.
+
+    The answer of :func:`_pbf.read_pbf_answer` takes the place of the
+    Overpass query: every network is built from it with its own filter,
+    through the same osmnx steps, so a network from a PBF file is the one
+    Overpass would give for the same data. ``source`` names where the data
+    came from in errors (``download.geofabrik.de`` or the file).
+    """
+
+    def __init__(
+        self, network_types: Iterable[str], answer: dict, *, source: str
+    ) -> None:
+        super().__init__(network_types)
+        self._answer = answer
+        self.source = source
+
+    def fetch(self, polygon) -> None:
+        """Nothing to download: the file holds the streets around ``polygon``."""
+        self._answers.setdefault(polygon.wkb, [self._answer])
+
+    def error(self, exc: BaseException, mode: str) -> OSMDownloadError | None:
+        if type(exc).__name__ != "InsufficientResponseError":
+            return None
+        reason = str(exc).splitlines()[0][:200]
+        return OSMDownloadError(
+            f"Could not build the {mode} network from OpenStreetMap: {reason} "
+            f"(OSM data from {self.source}).",
+            mode=mode,
+            server=self.source,
+        )
+
 
 class _SharedDownloadUnavailable(Exception):
     """A single query can't be used here; each mode gets its own."""
@@ -1384,6 +1424,116 @@ def _shared_download(network_types: list[str]) -> _SharedDownload | None:
     except _SharedDownloadUnavailable as exc:
         logger.info("One Overpass query per mode: %s", exc)
         return None
+
+
+# ---------------------------------------------------------------------------
+# OSM data from PBF files (Geofabrik or a local file)
+# ---------------------------------------------------------------------------
+#: Where :func:`download_osm` takes the streets from: Geofabrik's extracts
+#: (the default) or an Overpass API server.
+OSM_SOURCES = ("geofabrik", "overpass")
+#: Metres osmnx downloads around the area before cutting the network to it.
+OSMNX_BUFFER_M = 500.0
+#: Metres added to that when cropping a PBF file, so that a way crossing
+#: the edge of osmnx's area with no node inside it is kept too.
+PBF_CROP_MARGIN_M = 200.0
+
+
+def check_osm_source(osm_source: str) -> str:
+    """Return ``osm_source`` checked: ``"geofabrik"`` or ``"overpass"``.
+
+    Any other value raises ``ValueError``; case and spaces don't matter.
+    """
+    value = str(osm_source).strip().lower()
+    if value not in OSM_SOURCES:
+        raise ValueError(
+            f"osm_source must be one of {', '.join(map(repr, OSM_SOURCES))}. "
+            f"Received: {osm_source!r}"
+        )
+    return value
+
+
+def _buffered_m(polygon, metres: float):
+    """``polygon`` (lon/lat) widened by ``metres``, in its UTM zone."""
+    from osmnx import projection
+
+    polygon_utm, crs_utm = projection.project_geometry(polygon)
+    buffered, _ = projection.project_geometry(
+        polygon_utm.buffer(metres), crs=crs_utm, to_latlong=True
+    )
+    return buffered
+
+
+def _pbf_download(
+    polygon,
+    network_types: list[str],
+    *,
+    osm_pbf: str | Path | None,
+    connect_parts: bool,
+    pbf_output: str | Path | None,
+    info: dict[str, Any],
+) -> _PbfDownload:
+    """Get the streets around ``polygon`` from Geofabrik or ``osm_pbf``.
+
+    The area osmnx would download (the study area, or the hull of its parts
+    with ``connect_parts``, plus ``OSMNX_BUFFER_M``) chooses the Geofabrik
+    extracts (see :func:`_pbf.find_geofabrik_extracts`); they, or
+    ``osm_pbf``, are cropped to it plus ``PBF_CROP_MARGIN_M``, written to
+    ``pbf_output`` (or a temporary file), and read. ``info`` gets where the
+    data came from: ``osm_source`` (``"geofabrik"`` or ``"pbf"``),
+    ``osm_extracts`` or ``osm_pbf``, and ``osm_data_date``.
+
+    Raises ``_pbf.PBFSourceError`` if the data can't be obtained.
+    """
+    from . import _pbf
+
+    area = _download_polygon(polygon, connect_parts)
+    if osm_pbf is None:
+        extracts = _pbf.find_geofabrik_extracts(_buffered_m(area, OSMNX_BUFFER_M))
+        logger.info(
+            "OpenStreetMap data from Geofabrik: %s",
+            ", ".join(extract.id for extract in extracts),
+        )
+        inputs = [_pbf.download_extract(extract) for extract in extracts]
+        info["osm_source"] = "geofabrik"
+        info["osm_extracts"] = [extract.as_dict() for extract in extracts]
+        source = _pbf.GEOFABRIK_HOST
+    else:
+        inputs = [Path(osm_pbf)]
+        info["osm_source"] = "pbf"
+        info["osm_pbf"] = str(osm_pbf)
+        source = Path(osm_pbf).name
+    dates = [date for date in map(_pbf.pbf_timestamp, inputs) if date]
+    # Several extracts: the oldest data among them.
+    info["osm_data_date"] = min(dates) if dates else None
+
+    crop = _buffered_m(area, OSMNX_BUFFER_M + PBF_CROP_MARGIN_M)
+    with tempfile.TemporaryDirectory(prefix="multimodalpy-") as folder:
+        output = (
+            Path(folder) / "study_area.osm.pbf" if pbf_output is None else pbf_output
+        )
+        _pbf.crop_pbf(inputs, crop, output)
+        answer = _pbf.read_pbf_answer(output)
+    try:
+        return _PbfDownload(network_types, answer, source=source)
+    except _SharedDownloadUnavailable as exc:
+        raise _pbf.PBFSourceError(
+            f"this osmnx can't build networks from OSM files ({exc}); "
+            "use osm_source='overpass'."
+        ) from exc
+
+
+def _pbf_error(
+    exc: Exception, mode: str, *, server: str, hint: str
+) -> OSMDownloadError:
+    """Return the :class:`OSMDownloadError` for a failure to get PBF data."""
+    networks = "networks" if " and " in mode else "network"
+    return OSMDownloadError(
+        f"Could not get the {mode} {networks} from OpenStreetMap: {exc}{hint}",
+        mode=mode,
+        server=server,
+        transient=bool(getattr(exc, "transient", False)),
+    )
 
 
 def _joined(labels: list[str]) -> str:
@@ -1415,6 +1565,10 @@ def download_osm(
     buffer_m: float = 0.0,
     truncate_by_edge: bool = True,
     connect_parts: bool = True,
+    osm_source: str = "overpass",
+    osm_pbf: str | Path | None = None,
+    pbf_output: str | Path | None = None,
+    source_info: dict[str, Any] | None = None,
     overpass_url: str | None = None,
     osm_timeout: float | None = None,
     failures: dict[str, OSMDownloadError] | None = None,
@@ -1457,19 +1611,35 @@ def download_osm(
     ``unconnected_parts`` and reported with a ``UserWarning``. A
     single-polygon area is downloaded exactly as before.
 
-    The networks come from an Overpass API server: ``overpass_url`` (by
-    default ``overpass-api.de``, or the one set in
-    ``osmnx.settings.overpass_url``), waiting up to ``osm_timeout`` seconds
-    for each answer (osmnx's 180 s by default). A temporary failure (server
-    busy, timeout, lost connection) is retried four times, waiting 10, 20,
-    40 and 80 s; what still fails raises
-    :class:`~multimodalpy.network.OSMDownloadError`, naming the network and
-    the server. Answers are cached (see ``_overpass.osm_cache_dir``), so a
-    rerun only downloads what is missing.
+    ``osm_source`` says where the streets come from:
 
-    Several modes are downloaded with a single query: the ways of all of
-    them at once, from which each network is built as osmnx would build it
-    from its own query. If that query fails, every mode fails with it.
+    - ``"geofabrik"``: the smallest Geofabrik extract that
+      holds the area (``download.geofabrik.de``, updated daily; a few
+      neighbouring ones at a border), downloaded once into a shared cache
+      (``_pbf.geofabrik_cache_dir``) and downloaded again only when
+      Geofabrik has a newer one, then cropped to the area. A failure
+      raises :class:`~multimodalpy.network.OSMDownloadError` for every mode.
+    - ``"overpass"`` (the default): an Overpass API server, ``overpass_url`` (by default
+      ``overpass-api.de``, or the one set in
+      ``osmnx.settings.overpass_url``), waiting up to ``osm_timeout``
+      seconds for each answer (osmnx's 180 s by default). A temporary
+      failure (server busy, timeout, lost connection) is retried four
+      times, waiting 10, 20, 40 and 80 s; what still fails raises
+      :class:`~multimodalpy.network.OSMDownloadError`, naming the network
+      and the server. Answers are cached (see
+      ``_overpass.osm_cache_dir``), so a rerun only downloads what is
+      missing. Several modes are downloaded with a single query; if it
+      fails, every mode fails with it.
+
+    ``osm_pbf``, an OSM file (``.osm.pbf``) of your own that holds the area,
+    is read instead of either. From a PBF file every network is built as
+    osmnx builds it from its Overpass query, with the same filters, so both
+    sources give the same network for the same data. ``pbf_output`` keeps
+    the PBF cropped to the area there. ``source_info``, a dict, gets where
+    the data came from: ``osm_source`` (``"geofabrik"``, ``"overpass"`` or
+    ``"pbf"``), ``osm_extracts`` (Geofabrik: ``id``, ``name``, ``url`` and
+    ``bytes`` of each), ``osm_pbf`` (the file), ``osm_data_date`` (the
+    date of the data in the file, if it has one) or ``overpass_server``.
 
     By default the first network that can't be downloaded raises
     :class:`~multimodalpy.network.OSMDownloadError`. With a ``failures``
@@ -1490,21 +1660,64 @@ def download_osm(
         wanted.setdefault(label, network_type)
     labels = list(wanted)
 
+    # A wrong source or a missing file fails before anything is downloaded.
+    if osm_pbf is not None:
+        if not Path(osm_pbf).is_file():
+            raise FileNotFoundError(f"osm_pbf does not exist: {osm_pbf}")
+        source = "pbf"
+    else:
+        source = check_osm_source(osm_source)
+
     polygon = study_area_geometry(boundary, buffer_m=buffer_m)
     results: dict[str, dict[str, object]] = {}
     failed: dict[str, OSMDownloadError] = {} if failures is None else failures
+    info: dict[str, Any] = {} if source_info is None else source_info
     with overpass_settings(overpass_url, osm_timeout):
-        shared = _shared_download(list(wanted.values()))
-        if shared is not None:
+        shared: _SharedDownload | None
+        if source == "overpass":
+            info["osm_source"] = "overpass"
+            info["overpass_server"] = overpass_server()
+            shared = _shared_download(list(wanted.values()))
+            if shared is not None:
+                try:
+                    call_overpass(
+                        partial(
+                            shared.fetch, _download_polygon(polygon, connect_parts)
+                        ),
+                        mode=_joined(labels),
+                    )
+                except OSMDownloadError as exc:
+                    if failures is None:
+                        raise
+                    failed.update(dict.fromkeys(labels, exc))
+                    return results
+        else:
+            from ._pbf import GEOFABRIK_HOST, PBFSourceError
+
             try:
-                call_overpass(
-                    partial(shared.fetch, _download_polygon(polygon, connect_parts)),
-                    mode=_joined(labels),
+                shared = _pbf_download(
+                    polygon,
+                    list(wanted.values()),
+                    osm_pbf=osm_pbf,
+                    connect_parts=connect_parts,
+                    pbf_output=pbf_output,
+                    info=info,
                 )
-            except OSMDownloadError as exc:
+            except PBFSourceError as exc:
+                error = _pbf_error(
+                    exc,
+                    _joined(labels),
+                    server=GEOFABRIK_HOST if osm_pbf is None else str(osm_pbf),
+                    hint=(
+                        " Try again later, or download from an Overpass server "
+                        "with osm_source='overpass'."
+                        if osm_pbf is None
+                        else ""
+                    ),
+                )
                 if failures is None:
-                    raise
-                failed.update(dict.fromkeys(labels, exc))
+                    raise error from exc
+                failed.update(dict.fromkeys(labels, error))
                 return results
         for label in labels:
             try:
@@ -1560,7 +1773,7 @@ def _download_mode(
             graph, unconnected = download(graph_from_polygon=shared.graph_from_polygon)
         except Exception as exc:
             # e.g. no street of this mode in the answer.
-            error = overpass_error(exc, layer_key)
+            error = shared.error(exc, layer_key)
             if error is None:
                 raise
             raise error from exc
