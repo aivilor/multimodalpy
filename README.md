@@ -175,6 +175,7 @@ instance:
 ```text
 Written to output/ (details in manifest.json)
   streets: walking
+  streets from: Geofabrik (valencia), data of 2026-11-29
   bus/train: 2 feed(s): emt_valencia, metrovalencia
 ```
 
@@ -182,12 +183,46 @@ Periods of your own for the GTFS columns are given with `--gtfs-peak-period
 morning=7-10` (repeat it for several). Run `multimodalpy --help` for every
 option. `python -m multimodalpy` works the same way.
 
-### Streets: the Overpass server
+### Streets: Geofabrik or Overpass
 
-The walking, bike and driving networks are downloaded from OpenStreetMap
-through an [Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API)
-server, by default the public `overpass-api.de`. It is run by volunteers and is
-often at capacity: it then answers with an error page instead of data.
+The walking, bike and driving networks come from OpenStreetMap. By default
+(`osm_source="geofabrik"`) multimodalpy downloads the smallest
+[Geofabrik](https://download.geofabrik.de) extract that holds the study area
+(for Spain, one per autonomous community; at a border, the neighbouring ones
+when that is cheaper than the whole country), crops it to the area and builds
+each network from it:
+
+- An extract is downloaded **once into a cache** shared by every download
+  (next to the municipal boundaries, `pooch.os_cache("multimodalpy")`), and
+  downloaded again only when Geofabrik has a newer one. Geofabrik regenerates
+  its extracts every night, so a region is downloaded at most once a day,
+  whatever the number of study areas. pyrosm, which downloads them, refuses a
+  fourth full download of the same file in 24 hours.
+- The networks are built with osmnx's own filters and steps, exactly as from
+  an Overpass query: the same data gives the same network from either source.
+- The manifest says where the data came from: `osm_source`, the extracts
+  (`osm_extracts`, with their address and size) and the date of their data
+  (`osm_data_date`). The command line prints it:
+  `streets from: Geofabrik (valencia), data of 2026-11-29`.
+- `keep_osm_pbf=True` (`--keep-osm-pbf`) keeps the data cropped to the area in
+  `osm_pbf/<area>.osm.pbf`, a small file that `build_network(osm_pbf=...)`
+  builds the networks from again, offline.
+- If Geofabrik can't be reached, the bus and train networks are written anyway
+  and the street modes are listed in `failed_modes`, as with Overpass below.
+
+```python
+mmp.download_network("Valencia", modes=["walking", "driving"], keep_osm_pbf=True)
+mmp.download_network("Valencia", modes=["walking"], osm_source="overpass")
+```
+
+#### The Overpass server
+
+With `osm_source="overpass"` (`--osm-source overpass`), the networks are
+downloaded through an
+[Overpass API](https://wiki.openstreetmap.org/wiki/Overpass_API) server, by
+default the public `overpass-api.de`, as before multimodalpy 1.0.0. It is run
+by volunteers and is often at capacity: it then answers with an error page
+instead of data.
 
 - All the street modes asked for come from **a single query**: the ways of
   every mode are downloaded at once and each network is built from its own
@@ -219,7 +254,7 @@ often at capacity: it then answers with an error page instead of data.
   automatic switch to another server:
 
   ```python
-  mmp.download_network("Valencia", modes=["walking"],
+  mmp.download_network("Valencia", modes=["walking"], osm_source="overpass",
                        overpass_url="https://overpass.private.coffee/api")
   ```
 
@@ -239,6 +274,10 @@ Overpass instance and point `overpass_url` to it.
 - street networks of your own (`osm_networks`): a multimodalpy folder or
   GeoPackage, the edges (and nodes) of another tool as GeoPackage, GeoJSON or
   Shapefile, or an osmnx GraphML;
+- an OpenStreetMap file (`osm_pbf`), such as a Geofabrik extract you
+  downloaded or the `osm_pbf/<area>.osm.pbf` a download kept: it is cropped to
+  the area and the networks of `pbf_modes` are built from it as a download
+  builds them;
 - local GTFS zips or folders (`gtfs_feeds`).
 
 Everything is clipped to the study area (required) and standardized as in a
@@ -263,8 +302,9 @@ Running only the second step again is how you try another date, other periods,
 other formats or a smaller area. A network of yours needs edges (lines) that say
 which nodes they join (`from_node`/`to_node`, or `u`/`v`, `source`/`target`):
 `length`, `tts` and `edge_id` are computed if missing. A mode in `osm_networks`
-replaces the same mode in `source_dir`. In the command line:
-`multimodalpy build --source-dir raw/valencia --osm-network walking=data/footpaths.gpkg --area Valencia`.
+replaces the same mode in `source_dir` and in `osm_pbf`. In the command line:
+`multimodalpy build --source-dir raw/valencia --osm-network walking=data/footpaths.gpkg --area Valencia`,
+or `multimodalpy build --osm-pbf valencia-latest.osm.pbf --pbf-modes walking driving --area Valencia`.
 
 ## What you get
 
@@ -402,8 +442,10 @@ paths and is much faster.
 | `buffer_m` | `0` | Widen the download area by this many metres, so streets and routes crossing the municipal boundary are not cut. The exported boundary stays exact. |
 | `connect_parts` | `True` | For municipalities in several separate parts (e.g. Donostia/San Sebastián), add the shortest roads joining them, marked `connector=True`. `--no-connect-parts` in the CLI. |
 | `boundaries_path` | `None` | A Shapefile, GeoJSON or GeoPackage with your own study area, instead of a municipality (see "Your own study area"). |
-| `overpass_url` | `None` | Overpass server for the OpenStreetMap networks; by default the public `overpass-api.de` (see "Streets: the Overpass server"). |
-| `osm_timeout` | `None` | Seconds to wait for each Overpass answer (osmnx's 180 by default). |
+| `osm_source` | `"geofabrik"` | Where the street networks come from: a Geofabrik extract or (`"overpass"`) an Overpass server (see "Streets: Geofabrik or Overpass"). `--osm-source` in the CLI. |
+| `keep_osm_pbf` | `False` | Keep the Geofabrik data cropped to the area in `osm_pbf/`, for `build_network(osm_pbf=...)`. |
+| `overpass_url` | `None` | With `osm_source="overpass"`: the Overpass server; by default the public `overpass-api.de`. |
+| `osm_timeout` | `None` | With `osm_source="overpass"`: seconds to wait for each answer (osmnx's 180 by default). |
 | `write_schedule` | `False` | Also write the trip-by-trip timetable of each GTFS feed. |
 | `keep_gtfs_zips` | `True` | Keep the GTFS zips downloaded, for `build_network(source_dir=...)`; `False` deletes them. |
 | `gtfs_hour_range` | `None` | Only keep trips leaving in an hour window, e.g. `(7, 9)`; it may cross midnight, `(22, 2)`. |
@@ -439,8 +481,11 @@ listing them and what happened to every network), also saved as
    `province` or `area_code`, instead of a merged area. A polygon of your own
    (`boundaries_path`) is crossed with the municipal boundaries instead, to get
    the provinces and municipalities it overlaps.
-2. **Streets.** `osmnx` downloads the OSM network inside the polygon (widened
-   by `buffer_m` if set) from an Overpass server, retrying when it is busy. If the municipality is made of separate parts, the
+2. **Streets.** The Geofabrik extract that holds the polygon (widened by
+   `buffer_m` if set) is downloaded (or taken from the cache) and cropped to
+   it, and `osmnx` builds the network of each mode from it (or downloads it
+   from an Overpass server with `osm_source="overpass"`, retrying when it is
+   busy). If the municipality is made of separate parts, the
    shortest roads joining them are added, so the network is not split into
    islands.
    `multimodalpy` adds a node at every real intersection, splits the edges

@@ -33,11 +33,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the vehicle group of each layer (`layer_groups`) and an `edge_type` per edge
   (`street`, `transit`, `board`, `alight`, `park`). `read_matrix()` reads
   versions 1 and 2; the networks of one mode are still written as version 1.
+- Street networks from Geofabrik: `download_network(osm_source="geofabrik")`
+  downloads the smallest OpenStreetMap extract of
+  [Geofabrik](https://download.geofabrik.de) that holds the area (or a few
+  neighbouring ones at a border, when cheaper than the country), with pyrosm,
+  into a cache shared by every download, and downloads it again only when
+  Geofabrik has a newer one (daily). It is cropped to the area and every
+  network is built from it with osmnx's filters and steps, so it is the
+  network Overpass gives for the same data. The manifest records
+  `osm_source`, the extracts (`osm_extracts`) and the date of their data
+  (`osm_data_date`), or the `overpass_server`. `keep_osm_pbf=True` keeps the
+  cropped data in `osm_pbf/<area>.osm.pbf`. Command line: `--osm-source`,
+  `--keep-osm-pbf`.
+- `build_network(osm_pbf=..., pbf_modes=[...])` builds the street networks of
+  an OpenStreetMap file of your own (a Geofabrik extract, the file kept by a
+  download), cropped to the study area as a download is; `connect_parts`
+  applies to them. Command line: `multimodalpy build --osm-pbf FILE
+  --pbf-modes walking driving`.
+- pyrosm (0.29.1 or later) and osmium (4.0 or later) are new dependencies;
+  shapely 2.1 or later is now needed (pyrosm's minimum).
 
 ### Changed
+- **The street networks come from Geofabrik by default** instead of the
+  Overpass API: `osm_source="geofabrik"`. A region is downloaded once a day at
+  most, whatever the number of study areas, instead of one query per area to an
+  often busy Overpass server. The previous behaviour stays
+  available with `osm_source="overpass"` (`--osm-source overpass`), with
+  `overpass_url` and `osm_timeout` as before. The networks are the same for the
+  same data; only the date of the data may differ (Geofabrik's extracts are
+  regenerated every night).
 - The geometry of a GTFS edge follows the trips' shape between its two stops
   when the feed has shapes, instead of a straight line. Which edges are kept in
   the study area does not change: it is still decided on the straight segment.
+
+### Fixed
+- Building the GTFS edges no longer fails on a feed with no trip on
+  `gtfs_service_date` when pandas stores text with pyarrow (pyrosm brings
+  pyarrow in).
 
 ## [0.7.0] - 2026-11-26
 
