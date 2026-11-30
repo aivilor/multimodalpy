@@ -300,3 +300,75 @@ def test_download_network_checks_the_options_before_downloading(monkeypatch, tmp
             **common,
         )
     assert not (tmp_path / "out").exists()
+
+
+# ---------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------
+def test_command_line_forwards_the_multimodal_options(monkeypatch):
+    from multimodalpy import _cli, network
+
+    captured: dict = {}
+    monkeypatch.setattr(
+        network, "download_network", lambda **kwargs: captured.update(kwargs) or {}
+    )
+    _cli.main(
+        [
+            "--area", "Valencia",
+            "--modes", "walking", "bus",
+            "--gtfs-service-date", "2026-11-25",
+            "--multimodal",
+            "--parking-seconds", "driving=420",
+            "--parking-seconds", "bike=30.5",
+            "--max-access-m", "300",
+        ]
+    )  # fmt: skip
+    assert captured["multimodal"] is True
+    assert captured["parking_seconds"] == {"driving": 420.0, "bike": 30.5}
+    assert captured["max_access_m"] == 300.0
+
+    captured.clear()
+    _cli.main(["--area", "Valencia"])
+    assert captured["multimodal"] is False
+    assert captured["parking_seconds"] is None
+    assert captured["max_access_m"] == 500.0
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--multimodal", "--parking-seconds", "driving"],
+        ["--multimodal", "--parking-seconds", "driving=-3"],
+        ["--parking-seconds", "driving=60"],  # without --multimodal
+    ],
+)
+def test_command_line_refuses_wrong_parking_times(monkeypatch, arguments):
+    from multimodalpy import _cli, network
+
+    monkeypatch.setattr(network, "download_network", lambda **kwargs: {})
+    with pytest.raises(SystemExit):
+        _cli.main(["--area", "Valencia", *arguments])
+
+
+def test_multimodalpy_build_multimodal(monkeypatch, tmp_path, capsys):
+    from multimodalpy import _cli, network
+
+    monkeypatch.setattr(network, "find_area", lambda *args, **kwargs: _area())
+    folder = tmp_path / "out"
+    arguments = ["build", "--area", "Toy", "--output-dir", str(folder)]
+    for mode in STREET_LAYERS:
+        arguments += ["--osm-network", f"{mode}={DATA / 'osm' / f'{mode}.geojson'}"]
+    for name in DATASETS:
+        arguments += ["--gtfs-feed", f"{name}={DATA / 'gtfs' / name}"]
+    arguments += [
+        "--gtfs-service-date", "2026-11-25",
+        "--gtfs-hour-range", "6", "10",
+        "--gtfs-peak-period", "morning=7-9",
+        "--multimodal",
+    ]  # fmt: skip
+    with pytest.warns(UserWarning, match="access"):
+        _cli.main(arguments)
+    printed = capsys.readouterr().out
+    assert "multimodal: multimodal/ (walking 9, bus 14, train 3" in printed
+    assert "1 stop(s) without walking access" in printed
+    assert (folder / "multimodal" / "matrix.npz").exists()
