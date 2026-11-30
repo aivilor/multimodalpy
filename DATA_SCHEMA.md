@@ -13,6 +13,7 @@ output_dir/
 ├── bike/                    nodes  edges
 ├── bus/<dataset>/           nodes  edges  schedule.csv
 ├── train/<dataset>/         nodes  edges  schedule.csv
+├── multimodal/              nodes  edges  matrix.npz   with multimodal=True
 ├── manifest.json            what download_network() did (the returned manifest)
 ├── gtfs_report.csv          with bus or train: what happened to each GTFS dataset
 ├── gtfs_zips/               the GTFS zips downloaded (keep_gtfs_zips=True, the default)
@@ -40,6 +41,8 @@ the GeoPackage:
 | GTFS stops | `<bus\|train>/<dataset>/nodes` | `gtfs_<dataset>_nodes` |
 | GTFS edges | `<bus\|train>/<dataset>/edges` | `gtfs_<dataset>_edges` |
 | GTFS schedule | `<bus\|train>/<dataset>/schedule.csv` | `gtfs_<dataset>_schedule` (attribute table) |
+| Multimodal nodes | `multimodal/nodes` | `multimodal_nodes` |
+| Multimodal edges | `multimodal/edges` | `multimodal_edges` |
 
 The study area layer has one row, the area's polygon, with these columns.
 GeoJSON, Shapefile and GeoPackage store no lists, so the lists are written as
@@ -112,6 +115,9 @@ each province: an operator missing from the report is not on the NAP.
 | `gtfs_feeds` | `None` | GTFS feeds from outside the NAP, `{name: source}` or a list of sources (http(s) addresses; local files go to `build_network()`). Processed like the NAP's, and listed in the manifest's `gtfs_feeds`. Without a NAP key, only these are used. |
 | `write_schedule` | `False` | Also write the trip-by-trip timetable of each GTFS feed. Off by default because it is by far the largest part of a download. |
 | `keep_gtfs_zips` | `True` | Keep the zips downloaded from the NAP and from the addresses in `gtfs_feeds`, so `build_network(source_dir=...)` can process them again without downloading. `False` deletes them once the layers are written. Local feeds are never deleted. |
+| `multimodal` | `False` | Also build the [multimodal network](#multimodal-network) in `multimodal/`. Needs walking, bus or train, and `gtfs_service_date`. |
+| `parking_seconds` | `{"driving": 300, "bike": 60}` | With `multimodal`: seconds to park each vehicle and walk away. |
+| `max_access_m` | `500` | With `multimodal`: furthest a stop may be from the walking network, in metres. |
 
 `download_network()` prints nothing (the command line prints a short summary).
 It returns a manifest, also saved as `manifest.json` in the output folder
@@ -129,6 +135,13 @@ the other networks are written as usual. The street modes are downloaded with a
 single Overpass query, so when the server fails it they are all listed; a mode
 can also fail alone when the area has no street of its kind. Diagnostic messages go through `logging` and are silent unless the
 application enables them, e.g. `logging.basicConfig(level=logging.INFO)`.
+
+With `multimodal=True` the manifest has a `multimodal` entry: `written`, the
+`folder`, the nodes of each layer (`layers`), the feeds of each transit layer
+(`datasets`), the `scenarios`, `parking_seconds`, `max_access_m`,
+`walking_speed_kmh` and `stops_without_access` (see below). When the network
+can't be built (the walking network failed to download), `written` is `false`
+and `reason` says why.
 
 `build_network()` returns the same manifest, with `built_with` set to
 `"build_network"` and the sources it used: `source_dir` (or `null`),
@@ -483,6 +496,112 @@ attrs["geometry"]                       # shapely LineString
 
 Without multimodalpy, use networkx directly:
 `json_graph.node_link_graph(json.load(f), edges="edges")`.
+
+## Multimodal network
+
+With `multimodal=True`, `download_network()` and `build_network()` also join the
+networks of the study area into one network, in `multimodal/`: walking, bus,
+train, bike and driving as the five layers of a multilayer network (Kivelä et
+al. 2014), where a traveller can walk to a stop, ride, get off, walk on, board
+another line, or leave a bike or a car to go on foot. It is written in every
+format of `formats` (`multimodal/nodes`, `multimodal/edges`, `multimodal/graph.json`
+with `networkx`) and always as `multimodal/matrix.npz` (see
+[Multimodal network matrix](#multimodal-network-matrix)), the file the analyses
+read. The full network repeats every street of `walking/`, `bike/` and
+`driving/` and adds one column per scenario: for a large area, GeoPackage is
+much smaller and faster to open than GeoJSON.
+
+It needs a walking network (stops are reached and transfers made on foot), bus
+or train, and `gtfs_service_date`: the waiting times come from the departures
+of one day. Without any of them a `ValueError` is raised before anything is
+downloaded or read.
+
+### Layers and nodes (`multimodal/nodes`)
+
+| Column | Meaning |
+|---|---|
+| `layer` | `walking`, `bus`, `train`, `bike` or `driving` |
+| `node_id` | Street layers: the OSM node, as in the layer's own network (the same street node is in each street layer it belongs to). Transit layers: `<dataset>:<route_id>:<stop_id>`, one node per stop and line |
+| `group` | Vehicle the traveller has: `none` (walking, bus, train), `bike` or `car` (driving) |
+| `in_area` | `false` for the stops outside the study area that end a segment crossing its boundary |
+| `dataset`, `route_id`, `route_type`, `stop_id`, `station_id` | Transit nodes: the feed, the line, its GTFS `route_type`, the stop and its station (see [GTFS stops](#gtfs-stops)) |
+| `geometry` | Point |
+
+Each line goes to the layer of its own `route_type` (rail types, as listed in
+[Output layout](#output-layout), to `train`; any other to `bus`), whatever feed it
+comes from: every bus line of every feed is in the `bus` layer, and a feed that
+mixes modes (a metro line and a replacement bus) is split line by line. Its
+single-mode folder (`bus/<dataset>/` or `train/<dataset>/`) does not change. A
+line is a feed's `route_id`, so two feeds with the same `route_id` never clash.
+
+### Edges (`multimodal/edges`)
+
+One edge per pair of nodes (parallel edges, such as an OSM way written once per
+way it was merged from, keep the minimum of each weight), the same edges as the
+matrix:
+
+| Column | Meaning |
+|---|---|
+| `from_layer`, `from_node`, `to_layer`, `to_node` | The two node-layers |
+| `edge_type` | `street`, `transit`, `board`, `alight` or `park` |
+| `dataset`, `route_id` | Transit, boarding and alighting edges: the feed and the line |
+| one column per scenario | The weights below; empty (`null` in GeoJSON) where the edge can't be travelled in that scenario |
+| `geometry` | Streets: the street. Transit: the GTFS edge (along the shape, see [Length](#length)). Boarding and alighting: a straight line between the stop and its walking node. Parking: a line of length zero at the node |
+
+### Scenarios (weights)
+
+`length` (metres) and the mean and median travel time (`tts_m`, `tts_md`,
+seconds), for the whole day and for each period of `gtfs_peak_periods`
+(`length_<p>`, `tts_m_<p>`, `tts_md_<p>` with the period codes, e.g. `pam`,
+`ppm`, `rod`). Each scenario is one weight over the whole network:
+
+| Edge | Time scenarios | Length scenarios |
+|---|---|---|
+| `street` | `tts` of the single-mode network (with the stop penalties of bike and driving) | `length` |
+| `transit` | Mean or median of the trips' times between the two stops in the period (`tts_m_<p>`, `tts_md_<p>` of the GTFS edge); empty without trips | `length` of the GTFS edge; empty without trips in the period |
+| `board` | Walk from the walking node to the stop (straight distance at 5 km/h) **plus half the headway**: half the length of the period divided by the departures of the line from the stop in it. Empty if the line has no departure there | Walking distance; empty without departures |
+| `alight` | Walk from the stop to the walking node | Walking distance |
+| `park` | `parking_seconds` of the vehicle | 0 |
+
+The length of a period is the hours of `gtfs_hour_range` (or the whole day)
+that fall in it; a trip departs from a stop in the period of its departure time.
+Each trip counts once, even a circular line that calls at a stop twice.
+
+**Boarding and alighting.** Each stop connects to its nearest walking node, if
+it is within `max_access_m` (500 m by default). A stop further away can't be
+boarded or left: it is listed in the manifest's `multimodal.stops_without_access`
+(as `<dataset>:<route_id>:<stop_id>`) and reported with a `UserWarning`.
+
+**Parking.** From a bike or driving node to the same node on foot, at every node
+the vehicle's layer and the walking layer share: 300 s by car (looking for a
+space and walking from it) and 60 s by bike (locking it) by default. Search
+times vary a lot by place and time of day (Shoup 2021): set `parking_seconds`
+for your area.
+
+**Couplings.** Layers are only joined through walking: boarding, alighting and
+parking. There is no edge from walking to a vehicle (a parked vehicle is not
+picked up again in the stored network), between bus and train, between bike and
+driving, or between two lines or feeds: a transfer is alight → walk → board, and
+pays the walk and the new wait. Stops of two feeds on the same pavement connect
+to the same walking node, so changing between them costs only the wait.
+
+### Limits
+
+- **Frequencies, not timetables.** Passengers are assumed to arrive at random
+  and wait half the headway; timetables are not synchronised along a trip. Half
+  the headway holds for regular services; on long headways many passengers time
+  their arrival instead (Ingvardson et al. 2018).
+- **Common lines.** Two lines on the same corridor do not combine their
+  frequencies: each has its own wait and a path takes the better one, so waits
+  are overestimated where several lines serve the same stops (Chriqui & Robillard
+  1975; Stewart & Byrd 2023).
+- **Periods are separate scenarios.** There is no clock: a trip does not move
+  from one period into the next.
+- **Static street speeds**: no congestion, no turn penalties, no crowding.
+- **Parking** is allowed at every shared node, with one time for the whole area.
+
+The model, its notation and the literature behind it are described in the
+documentation.
 
 ## Matrix (`matrix.npz`)
 
