@@ -6,9 +6,6 @@ networks from ``gtfs_feeds``, since the NAP only has Spain's. The packaged
 municipal boundaries are replaced by a synthetic file with one Valencian
 municipality, and Geofabrik and the GTFS download by fakes: nothing is
 downloaded.
-
-Tests for what is not written yet are marked ``xfail(strict=True)``; the
-commit that makes them pass removes the mark.
 """
 
 from __future__ import annotations
@@ -22,8 +19,6 @@ from shapely.geometry import box
 from multimodalpy import _boundaries, _pbf, area, network
 from test_osm_shared_query import NODES
 from test_pbf import write_pbf
-
-OUTSIDE = pytest.mark.xfail(strict=True, reason="#119: study areas outside Spain")
 
 # The test streets moved from Valencia to Lisbon.
 LISBON_NODES = {
@@ -121,19 +116,20 @@ def test_a_polygon_barely_in_spain_has_no_province_and_says_so(tmp_path):
 # ---------------------------------------------------------------------------
 # Downloading and building
 # ---------------------------------------------------------------------------
-@OUTSIDE
 def test_download_network_takes_only_your_feeds_outside_spain(
     tmp_path, monkeypatch, lisbon_streets, gtfs_calls
 ):
     monkeypatch.delenv("NAP_API_KEY")  # not needed: the NAP is not asked
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         manifest = network.download_network(
             boundaries_path=_polygon_file(tmp_path, LISBON, "lisboa"),
             modes=["walking", "bus"],
             gtfs_feeds={"carris": "https://example.org/carris_gtfs.zip"},
             output_dir=tmp_path / "out",
         )
+    # No word about the NAP or its key; only that the (fake) feed gave nothing.
+    assert not [w for w in caught if "NAP" in str(w.message)]
     (call,) = gtfs_calls
     assert call["use_nap"] is False
     assert call["feeds"] == {"carris": "https://example.org/carris_gtfs.zip"}
@@ -143,7 +139,6 @@ def test_download_network_takes_only_your_feeds_outside_spain(
     assert (tmp_path / "out" / "walking" / "edges.geojson").exists()
 
 
-@OUTSIDE
 def test_bus_outside_spain_without_feeds_is_explained(
     tmp_path, lisbon_streets, gtfs_calls
 ):

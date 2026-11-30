@@ -237,10 +237,11 @@ def download_network(
     boundaries_path : str | Path, optional
         Shapefile (.shp), GeoJSON (.geojson) or GeoPackage (.gpkg) with
         your own study area: its polygons (merged into one) are the area,
-        whatever their columns, in any CRS (the file must define one). The
-        provinces holding at least 5% of it give the bus and train feeds;
-        everything is clipped to the polygon. It must overlap peninsular
-        Spain, the Balearic Islands, Ceuta or Melilla. Not combined with
+        whatever their columns, in any CRS (the file must define one),
+        anywhere in the world. The Spanish provinces holding at least 5% of
+        it give the NAP's bus and train feeds; an area outside Spain has
+        none, so its bus and train come only from ``gtfs_feeds``.
+        Everything is clipped to the polygon. Not combined with
         ``area_code`` or ``province``.
     crs : str
         Output CRS. Defaults to "EPSG:4326" (WGS84, universal). Set another
@@ -302,14 +303,15 @@ def download_network(
         :func:`build_network` for those. A feed with the same routes and
         stops in the area as one already written is not written again.
         Without a NAP API key, the NAP is skipped with a ``UserWarning`` and
-        only these feeds are used. Each one has a row in ``gtfs_report``
-        with ``source="user"``.
+        only these feeds are used; outside Spain they are the only feeds,
+        and no key is needed. Each one has a row in ``gtfs_report`` with
+        ``source="user"``.
     write_schedule : bool
         Also write the trip-by-trip schedule table for each GTFS feed.
         Disabled by default, since it's by far the heaviest part of a
         download.
     api_key : str, optional
-        NAP API key, only needed for "bus" / "train". If not given, it's
+        NAP API key, only needed for "bus" / "train" in Spain. If not given, it's
         read from the ``NAP_API_KEY`` environment variable or a ``.env``
         file in the working folder or one of its parents. It's checked
         before anything is downloaded: without a key, bus/train are
@@ -476,24 +478,6 @@ def download_network(
         else None
     )
 
-    # Check the NAP key before downloading anything: otherwise a missing
-    # key only shows up after the OSM step, which can take minutes.
-    gtfs_error: str | None = None
-    if nap_modes:
-        api_key = resolve_nap_api_key(api_key)
-        if api_key is None:
-            gtfs_error = f"ValueError: {missing_nap_key_message()}"
-            skipped_what = (
-                "The NAP will be skipped and only gtfs_feeds used."
-                if feed_sources
-                else "Bus/train will be skipped."
-            )
-            warnings.warn(
-                f"{skipped_what} {missing_nap_key_message()}",
-                UserWarning,
-                stacklevel=2,
-            )
-
     # 1) Resolve the study area (always in WGS84 for osmnx / GTFS clipping),
     #    before creating anything: a wrong area fails without side effects.
     boundary = find_area(
@@ -506,6 +490,39 @@ def download_network(
     # The label find_area settled on: the name given, the municipality's
     # name (with area_code alone) or the boundaries file's name.
     area_name = str(boundary["area_name"].iloc[0])
+
+    # Check the NAP key before downloading anything: otherwise a missing
+    # key only shows up after the OSM step, which can take minutes. An area
+    # with no Spanish province (outside Spain) has no NAP feeds: only
+    # gtfs_feeds are used, and no key is needed.
+    gtfs_error: str | None = None
+    use_nap = False
+    if nap_modes and _outside_spain(boundary):
+        api_key = None
+        if not feed_sources:
+            gtfs_error = f"ValueError: {_NO_PROVINCE_MESSAGE}"
+            warnings.warn(
+                f"Bus/train will be skipped. {_NO_PROVINCE_MESSAGE}",
+                UserWarning,
+                stacklevel=2,
+            )
+    elif nap_modes:
+        api_key = resolve_nap_api_key(api_key)
+        use_nap = api_key is not None
+        if api_key is None:
+            gtfs_error = f"ValueError: {missing_nap_key_message()}"
+            skipped_what = (
+                "The NAP will be skipped and only gtfs_feeds used."
+                if feed_sources
+                else "Bus/train will be skipped."
+            )
+            warnings.warn(
+                f"{skipped_what} {missing_nap_key_message()}",
+                UserWarning,
+                stacklevel=2,
+            )
+    # Missing bus/train is reported at the end, unless it was just now.
+    warned_gtfs = gtfs_error is not None
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -546,7 +563,7 @@ def download_network(
     gtfs_zips_dir = output_dir / "gtfs_zips"
     skipped_datasets: dict[str, str] = {}
     gtfs_report: list[dict[str, object]] = []
-    if nap_modes and (api_key is not None or feed_sources):
+    if nap_modes and (use_nap or feed_sources):
         # A failure here (NAP 404, corrupt feed, network outage) shouldn't
         # throw away the OSM layers already built: it's logged, noted in
         # the manifest, and whatever could be obtained is written anyway.
@@ -567,7 +584,7 @@ def download_network(
                 report=gtfs_report,
                 service_date=service_date,
                 feeds=gtfs_feeds,
-                use_nap=api_key is not None,
+                use_nap=use_nap,
             )
         except Exception as exc:  # noqa: BLE001 - logged and execution continues
             gtfs_error = f"{type(exc).__name__}: {exc}"
@@ -616,7 +633,7 @@ def download_network(
         osm_failures=osm_failures,
         gtfs_requested=bool(nap_modes),
         gtfs_error=gtfs_error,
-        warn_no_gtfs=api_key is not None,
+        warn_no_gtfs=not warned_gtfs,
         feed_sources=feed_sources,
         skipped_datasets=skipped_datasets,
         multimodal=multimodal_options,
@@ -1003,6 +1020,21 @@ gtfs_hour_range, gtfs_peak_periods, gtfs_service_date, write_schedule
         skipped_datasets=skipped_datasets,
         multimodal=multimodal_options,
     )
+
+
+#: Why the NAP gives an area outside Spain no bus or train feeds.
+_NO_PROVINCE_MESSAGE = (
+    "The study area has no Spanish province, so the NAP has no bus or train "
+    "feeds for it: give them with gtfs_feeds={name: address}."
+)
+
+
+def _outside_spain(boundary: gpd.GeoDataFrame) -> bool:
+    """Tell whether :func:`find_area` gave the study area no Spanish province."""
+    if "prov_codes" not in boundary.columns:
+        return False  # not known: the NAP is asked, as before
+    value = boundary["prov_codes"].iloc[0]
+    return isinstance(value, (list, tuple)) and len(value) == 0
 
 
 #: Folder of the multimodal network in the output.
