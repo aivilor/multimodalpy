@@ -22,6 +22,9 @@ without notice: use the [User Reference](user-reference.md) in your own code.
 | `multimodalpy.analysis._isochrones` | Isochrone polygons |
 | `multimodalpy.analysis._shortest_path` | Shortest-path trees and path measures |
 
+See [Architecture](architecture.md) for how the repository is laid out and how
+a call flows through these modules.
+
 ```{eval-rst}
 .. autosummary::
    :toctree: _autosummary
@@ -41,4 +44,10 @@ without notice: use the [User Reference](user-reference.md) in your own code.
    multimodalpy.analysis._common
    multimodalpy.analysis._isochrones
    multimodalpy.analysis._shortest_path
+```
+
+```{toctree}
+:hidden:
+
+architecture
 ```
