@@ -854,10 +854,21 @@ crossed with the municipal boundaries, measuring areas in an equal-area CRS
   sliver would add a province to the download;
 - a **municipality** is listed when at least 5% of it is inside the area, or
   it holds at least 5% of the area (a small area inside a large municipality);
-- if no province holds 5% of the area, the area is outside the covered
-  territory and `find_area()` raises `ValueError`; if more than 5% of the area
-  is outside the municipal boundaries (the sea, Portugal), a `UserWarning` says
-  so, since no bus or train data exists there.
+- if more than 5% of the area is outside the municipal boundaries (the sea,
+  Portugal), a `UserWarning` says so, since the NAP has no bus or train data
+  there;
+- if no province holds 5% of the area, it is treated as an **area outside
+  Spain**: no provinces and no municipalities (with a `UserWarning` when part
+  of it is in Spain).
+
+**An area outside Spain** (anywhere else, including the Canary Islands, which
+the municipal boundaries don't cover) is a study area like any other: its
+streets come from OpenStreetMap (a Geofabrik extract of its region, Overpass or
+`osm_pbf`), its bus and train only from `gtfs_feeds`, since the NAP is not
+asked (no API key is needed), and the manifest's `provinces` and
+`municipalities` are empty. Without `gtfs_feeds`, bus and train are skipped with
+a `UserWarning` and `gtfs_status` says why. The equal-area CRS above
+(EPSG:3035) is only used for areas that overlap the municipal boundaries.
 
 OSM is downloaded and GTFS clipped with the user's polygon, not with the
 municipalities'. `area_code` and `province` only apply to a search by name.

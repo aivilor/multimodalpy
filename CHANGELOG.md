@@ -65,7 +65,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   walk to and pick up. It is parked at a node shared with the walking network
   before the destination. Without it, no vehicle is used.
 
+- Study areas outside Spain: `boundaries_path` may be a polygon anywhere. It
+  has no provinces or municipalities; its streets come from OpenStreetMap
+  (Geofabrik covers the world) and its bus and train from `gtfs_feeds`, without
+  asking the NAP or needing an API key. Without `gtfs_feeds`, bus and train are
+  skipped with a warning.
+
 ### Changed
+- `find_area(boundaries_path=...)` no longer raises `ValueError` for an area
+  outside the territory the municipal boundaries cover, or where no province
+  holds 5% of it: it returns the area with no provinces and no municipalities
+  (with a `UserWarning` when part of it is in Spain).
 - `weight` in `isochrones()` and `shortest_path()` defaults to the network's
   own default weight (`tts` on street networks, so nothing changes there;
   `tts_m` on the multimodal network) instead of always `"tts"`.

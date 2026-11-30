@@ -23,9 +23,11 @@ network analysis. On the walking, cycling, driving and multimodal networks,
 `multimodalpy` also computes isochrones (the area reachable from a point within
 a travel time) and shortest paths between sets of points.
 
-> **Scope.** Only Spain is supported: a municipality, or a study area of your
-> own (a metropolitan area, a district), in peninsular Spain, the Balearic
-> Islands, Ceuta or Melilla. The Canary Islands are not covered.
+> **Scope.** Any study area of your own, anywhere: a polygon gets its streets
+> from OpenStreetMap and its bus and train from the GTFS feeds you give. In
+> Spain (peninsular Spain, the Balearic Islands, Ceuta and Melilla; not the
+> Canary Islands), a municipality can be given by name and the bus and train
+> feeds come from the National Access Point too.
 >
 > **Status.** Each mode is exported as its own network and, with
 > `multimodal=True`, all of them are also joined into one multimodal network
@@ -157,9 +159,26 @@ clipped to it. It is crossed with the packaged municipal boundaries to know whic
 provinces' bus and train feeds to download: a province counts when it holds at
 least 5% of the area, so the edges of a polygon drawn with another precision do
 not add neighbouring provinces. The files are named after the file
-(`pateval.gpkg`) unless you pass `area_name`. An area outside Spain's covered
-territory raises an error. Use `multimodalpy.find_area(boundaries_path=...)` to
-check the provinces and municipalities before downloading.
+(`pateval.gpkg`) unless you pass `area_name`. Use
+`multimodalpy.find_area(boundaries_path=...)` to check the provinces and
+municipalities before downloading.
+
+An area outside Spain works the same way: it has no provinces or
+municipalities, the NAP is not asked (no API key is needed) and its bus and
+train come from `gtfs_feeds`:
+
+```python
+manifest = mmp.download_network(
+    boundaries_path="lisboa.geojson",
+    modes=["walking", "bus"],
+    gtfs_feeds={"carris": "https://example.org/carris_gtfs.zip"},
+    output_dir="lisboa",
+)
+```
+
+Without `gtfs_feeds`, bus and train are skipped with a warning and the streets
+are written. An area that only grazes Spain (no province holds 5% of it) is
+treated as outside Spain, with a warning.
 
 ### Command line
 

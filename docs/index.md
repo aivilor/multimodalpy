@@ -12,9 +12,11 @@ matrices for shortest-path calculations. On the walking, cycling, driving and
 multimodal networks it also computes isochrones and shortest paths
 (`multimodalpy.analysis`).
 
-Only Spain is supported: a municipality or a study area of your own, in
-peninsular Spain, the Balearic Islands, Ceuta or Melilla (not the Canary
-Islands). Each mode is exported as its own network and, with
+Any study area of your own works, anywhere: its streets come from
+OpenStreetMap and its bus and train from the GTFS feeds you give. In Spain
+(peninsular Spain, the Balearic Islands, Ceuta and Melilla; not the Canary
+Islands), a municipality can be given by name and the bus and train feeds come
+from the National Access Point too. Each mode is exported as its own network and, with
 `multimodal=True`, all of them are also joined into one multimodal network
 (walking to and from stops, waiting, transfers, parking a bike or a car).
 

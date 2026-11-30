@@ -206,15 +206,20 @@ def test_territories_are_not_municipalities(tmp_path):
 # ---------------------------------------------------------------------------
 # Coverage
 # ---------------------------------------------------------------------------
-def test_area_outside_the_coverage_raises(tmp_path):
-    far_away = box(400 * KM, 3100 * KM, 410 * KM, 3110 * KM)
-    with pytest.raises(ValueError, match="outside the area covered.*Canary"):
-        find(write(tmp_path, [far_away]))
+def test_area_outside_the_coverage_has_no_province(tmp_path):
+    far_away = box(400 * KM, 3100 * KM, 410 * KM, 3110 * KM)  # the Canaries
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        row = find(write(tmp_path, [far_away]))
+    assert row["prov_codes"] == []
+    assert row["mun_codes"] == []
 
 
-def test_area_in_no_province_raises(tmp_path):
-    with pytest.raises(ValueError, match="no province holds at least 5%"):
-        find(write(tmp_path, [T]))
+def test_area_in_no_province_is_treated_as_outside_spain(tmp_path):
+    with pytest.warns(UserWarning, match="no province holds 5%.*gtfs_feeds"):
+        row = find(write(tmp_path, [T]))
+    assert row["prov_codes"] == []
+    assert row["mun_names"] == []
 
 
 def test_area_partly_outside_the_boundaries_warns(tmp_path):
