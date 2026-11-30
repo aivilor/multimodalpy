@@ -53,7 +53,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - pyrosm (0.29.1 or later) and osmium (4.0 or later) are new dependencies;
   shapely 2.1 or later is now needed (pyrosm's minimum).
 
+- Isochrones and shortest paths on the multimodal network: `isochrones()` and
+  `shortest_path()` take `output/multimodal` (or `mode="multimodal"`). Trips
+  start and end on foot, at walking nodes; `weight` is a scenario (`tts_m` by
+  default, `tts_md_mor`, `length`...), and `shortest_path()` reports the time
+  and length of the same period. Isochrones draw the walking network reached
+  by any means.
+- `vehicles` in `isochrones()` and `shortest_path()`: a bike or car of one's
+  own on the multimodal network, `{"driving": "origin"}` to start with it, or
+  `{"driving": node_id_or_point}` for one parked elsewhere, which the trip may
+  walk to and pick up. It is parked at a node shared with the walking network
+  before the destination. Without it, no vehicle is used.
+
 ### Changed
+- `weight` in `isochrones()` and `shortest_path()` defaults to the network's
+  own default weight (`tts` on street networks, so nothing changes there;
+  `tts_m` on the multimodal network) instead of always `"tts"`.
 - **The street networks come from Geofabrik by default** instead of the
   Overpass API: `osm_source="geofabrik"`. A region is downloaded once a day at
   most, whatever the number of study areas, instead of one query per area to an

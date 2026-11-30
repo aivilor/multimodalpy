@@ -19,17 +19,17 @@ standardizes its transport networks, one layer per mode:
 
 All modes share the same column names, and the layers are written as GeoJSON,
 Shapefile, GeoPackage, NetworkX graphs or sparse matrices, ready for GIS or
-network analysis. On the walking, cycling and driving networks, `multimodalpy`
-also computes isochrones (the area reachable from a point within a travel time)
-and shortest paths between sets of points.
+network analysis. On the walking, cycling, driving and multimodal networks,
+`multimodalpy` also computes isochrones (the area reachable from a point within
+a travel time) and shortest paths between sets of points.
 
 > **Scope.** Only Spain is supported: a municipality, or a study area of your
 > own (a metropolitan area, a district), in peninsular Spain, the Balearic
 > Islands, Ceuta or Melilla. The Canary Islands are not covered.
 >
-> **Status.** Each mode is exported as its own network. Linking them into a
-> single multimodal network (e.g. walking to and from stops) is planned but not
-> implemented yet.
+> **Status.** Each mode is exported as its own network and, with
+> `multimodal=True`, all of them are also joined into one multimodal network
+> (walking to and from stops, waiting, transfers, parking a bike or a car).
 
 ## Installation
 
@@ -357,6 +357,21 @@ Every bus line of every feed goes to the `bus` layer and every rail line to
 times, for the whole day and each period of the day. See the
 [Multimodal network section of DATA_SCHEMA.md](DATA_SCHEMA.md#multimodal-network).
 
+`isochrones` and `shortest_path` travel on it: trips start and end on foot,
+`weight` is a scenario (`tts_m`, the mean daily time, by default), and a bike or
+car of one's own is given with `vehicles`, waiting at the origin or parked
+somewhere else:
+
+```python
+from multimodalpy import isochrones, shortest_path
+
+morning = isochrones("output/multimodal", (-0.3763, 39.4699), [15, 30],
+                     weight="tts_m_mor")
+by_car = shortest_path("output/multimodal", (-0.3763, 39.4699),
+                       (-0.3546, 39.4562), None, weight="tts_m_mor",
+                       vehicles={"driving": "origin"})
+```
+
 ### Shortest paths: the matrix format
 
 `formats="matrix"` writes each network as one `matrix.npz`: a directed
@@ -375,13 +390,14 @@ seconds = dijkstra(data.matrix, indices=origin, limit=600)
 ```
 
 For bus and train the matrix holds in-vehicle times only: waiting and transfers
-are not modelled. See the
+are not modelled there, but they are in the multimodal network's
+`multimodal/matrix.npz`. See the
 [Matrix section of DATA_SCHEMA.md](DATA_SCHEMA.md#matrix-matrixnpz).
 
 ### Isochrones
 
 `isochrones` draws the area reachable from one or more origins within each
-travel time, on a walking, bike or driving network:
+travel time, on a walking, bike, driving or multimodal network:
 
 ```python
 from multimodalpy import isochrones
@@ -401,13 +417,16 @@ returns one polygon per origin and cutoff, in the network's CRS. By default
 streets reached, so it follows the street network; `method="hull"` draws a
 concave hull around them instead, faster when most of the network is reached.
 With `weight="length"` the cutoffs are metres. Coordinates are snapped to the
-nearest node within `max_snap_distance` metres (250). Bus and train isochrones
-will come with the multimodal network.
+nearest node within `max_snap_distance` metres (250). On the multimodal network
+the area drawn is the walking network reached, by any means (see "The
+multimodal network"); a bus or train network alone is refused, since it has no
+walking access, waits or transfers.
 
 ### Shortest paths
 
 `shortest_path` finds the shortest path from every origin to every destination
-within a travel time or distance, on a walking, bike or driving network:
+within a travel time or distance, on a walking, bike, driving or multimodal
+network:
 
 ```python
 from multimodalpy import shortest_path
