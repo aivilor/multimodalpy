@@ -221,11 +221,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--osm-source",
         choices=OSM_SOURCES,
-        default="overpass",
+        default="geofabrik",
         help=(
             "Where the walking, bike and driving networks come from: a "
             "Geofabrik extract (download.geofabrik.de) or an Overpass server "
-            "(default: overpass)."
+            "(default: geofabrik)."
         ),
     )
     parser.add_argument(

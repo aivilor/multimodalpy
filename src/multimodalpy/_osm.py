@@ -1565,7 +1565,7 @@ def download_osm(
     buffer_m: float = 0.0,
     truncate_by_edge: bool = True,
     connect_parts: bool = True,
-    osm_source: str = "overpass",
+    osm_source: str = "geofabrik",
     osm_pbf: str | Path | None = None,
     pbf_output: str | Path | None = None,
     source_info: dict[str, Any] | None = None,
@@ -1613,13 +1613,13 @@ def download_osm(
 
     ``osm_source`` says where the streets come from:
 
-    - ``"geofabrik"``: the smallest Geofabrik extract that
+    - ``"geofabrik"`` (the default): the smallest Geofabrik extract that
       holds the area (``download.geofabrik.de``, updated daily; a few
       neighbouring ones at a border), downloaded once into a shared cache
       (``_pbf.geofabrik_cache_dir``) and downloaded again only when
       Geofabrik has a newer one, then cropped to the area. A failure
       raises :class:`~multimodalpy.network.OSMDownloadError` for every mode.
-    - ``"overpass"`` (the default): an Overpass API server, ``overpass_url`` (by default
+    - ``"overpass"``: an Overpass API server, ``overpass_url`` (by default
       ``overpass-api.de``, or the one set in
       ``osmnx.settings.overpass_url``), waiting up to ``osm_timeout``
       seconds for each answer (osmnx's 180 s by default). A temporary

@@ -207,7 +207,7 @@ def download_network(
     province: int | str | None = None,
     buffer_m: float = 0.0,
     connect_parts: bool = True,
-    osm_source: str = "overpass",
+    osm_source: str = "geofabrik",
     keep_osm_pbf: bool = False,
     overpass_url: str | None = None,
     osm_timeout: float | None = None,
@@ -350,7 +350,8 @@ def download_network(
         Extracts are kept in a cache shared by every download and
         downloaded again only when Geofabrik has a newer one. The manifest
         says which source, extracts and date of the data were used.
-        Defaults to ``"overpass"``.
+        Defaults to ``"geofabrik"``; before multimodalpy 1.0.0 the networks
+        always came from Overpass.
     keep_osm_pbf : bool
         With ``osm_source="geofabrik"``, keep the OpenStreetMap data cropped
         to the area as ``osm_pbf/<area>.osm.pbf``, to build the networks

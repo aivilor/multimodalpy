@@ -49,6 +49,7 @@ def write_pbf(
     all_nodes = dict(nodes)
     if extras:
         all_nodes[LONELY_NODE] = (39.470, -0.400)
+    path.unlink(missing_ok=True)  # osmium won't overwrite it
     with osmium.SimpleWriter(str(path), header=header) as writer:
         for node_id in sorted(all_nodes):
             lat, lon = all_nodes[node_id]

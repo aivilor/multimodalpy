@@ -108,6 +108,11 @@ def fake_overpass_server(monkeypatch) -> dict:
     return server_state
 
 
+def _download(boundary, **kwargs):
+    """``download_osm`` from the (fake) Overpass server."""
+    return _osm.download_osm(boundary, osm_source="overpass", **kwargs)
+
+
 def _boundary(geometry=AREA) -> gpd.GeoDataFrame:
     return gpd.GeoDataFrame({"area_name": ["Test"]}, geometry=[geometry], crs=4326)
 
@@ -132,12 +137,12 @@ def _graph_contents(graph):
     ids=["one polygon", "two parts"],
 )
 def test_shared_query_builds_the_networks_osmnx_builds(server, geometry):
-    shared = _osm.download_osm(_boundary(geometry), modes=list(MODES.values()))
+    shared = _download(_boundary(geometry), modes=list(MODES.values()))
     assert len(server["queries"]) == 1
     assert server["queries"][0]["types"] == set(MODES)
 
     for network_type, label in MODES.items():
-        single = _osm.download_osm(_boundary(geometry), modes=[label])
+        single = _download(_boundary(geometry), modes=[label])
         assert server["queries"][-1]["types"] == {network_type}
         assert _graph_contents(shared[label]["graph"]) == _graph_contents(
             single[label]["graph"]
@@ -150,7 +155,7 @@ def test_shared_query_builds_the_networks_osmnx_builds(server, geometry):
 
 
 def test_each_network_gets_the_ways_of_its_mode(server):
-    results = _osm.download_osm(_boundary(), modes=list(MODES.values()))
+    results = _download(_boundary(), modes=list(MODES.values()))
     for network_type, label in MODES.items():
         expected = {way_id for way_id, _, _, types in WAYS if network_type in types}
         osmids = set()
@@ -161,7 +166,7 @@ def test_each_network_gets_the_ways_of_its_mode(server):
 
 
 def test_the_shared_query_is_one_union_of_the_filters(server):
-    _osm.download_osm(_boundary(), modes=["walking", "driving"])
+    _download(_boundary(), modes=["walking", "driving"])
     (asked,) = server["queries"]
     assert asked["types"] == {"walk", "drive"}
     assert asked["query"].count("way[") == 2
@@ -169,13 +174,13 @@ def test_the_shared_query_is_one_union_of_the_filters(server):
 
 
 def test_one_mode_keeps_osmnx_own_query(server):
-    _osm.download_osm(_boundary(), modes=["bike"])
+    _download(_boundary(), modes=["bike"])
     assert len(server["queries"]) == 1
     assert server["queries"][0]["query"].count("way[") == 1
 
 
 def test_synonyms_of_one_mode_are_downloaded_once(server):
-    results = _osm.download_osm(_boundary(), modes=["walking", "caminable"])
+    results = _download(_boundary(), modes=["walking", "caminable"])
     assert list(results) == ["walking"]
     assert server["queries"][0]["query"].count("way[") == 1
 
@@ -185,7 +190,7 @@ def test_a_failed_shared_query_fails_every_mode(server):
 
     server["fail"] = requests.exceptions.ConnectionError("connection reset")
     failures: dict = {}
-    results = _osm.download_osm(
+    results = _download(
         _boundary(), modes=["walking", "bike", "driving"], failures=failures
     )
     assert results == {}
@@ -201,7 +206,7 @@ def test_a_failed_shared_query_raises_without_a_failures_dict(server):
 
     server["fail"] = requests.exceptions.ConnectionError("connection reset")
     with pytest.raises(OSMDownloadError, match="walking and bike networks"):
-        _osm.download_osm(_boundary(), modes=["walking", "bike"])
+        _download(_boundary(), modes=["walking", "bike"])
 
 
 def test_a_mode_with_no_streets_in_the_answer_fails_alone(server, monkeypatch):
@@ -222,9 +227,7 @@ def test_a_mode_with_no_streets_in_the_answer_fails_alone(server, monkeypatch):
         ),
     )
     failures: dict = {}
-    results = _osm.download_osm(
-        _boundary(), modes=["walking", "driving"], failures=failures
-    )
+    results = _download(_boundary(), modes=["walking", "driving"], failures=failures)
     assert list(results) == ["walking"]
     assert list(failures) == ["driving"]
     assert not failures["driving"].transient
@@ -232,7 +235,7 @@ def test_a_mode_with_no_streets_in_the_answer_fails_alone(server, monkeypatch):
 
 def test_unreadable_filters_fall_back_to_one_query_per_mode(server, monkeypatch):
     monkeypatch.setattr(_osm, "_parse_way_filter", lambda way_filter: None)
-    results = _osm.download_osm(_boundary(), modes=["walking", "bike"])
+    results = _download(_boundary(), modes=["walking", "bike"])
     assert set(results) == {"walking", "bike"}
     assert [q["types"] for q in server["queries"]] == [{"walk"}, {"bike"}]
 
@@ -248,7 +251,7 @@ def test_missing_osmnx_internals_fall_back_to_one_query_per_mode(server, monkeyp
         return _street_graph(network_type)
 
     monkeypatch.setattr(ox, "graph_from_polygon", graph_from_polygon)
-    results = _osm.download_osm(_boundary(), modes=["walking", "bike"])
+    results = _download(_boundary(), modes=["walking", "bike"])
     assert set(results) == {"walking", "bike"}
     assert asked == ["walk", "bike"]
     assert server["queries"] == []

@@ -417,3 +417,21 @@ def test_the_summary_says_where_the_streets_came_from(manifest, line):
 
     text = _cli.summary({"output_dir": "out", "osm_modes": ["walking"], **manifest})
     assert line in text.splitlines()
+
+
+def test_geofabrik_is_the_default_source(geofabrik, study_area, monkeypatch, tmp_path):
+    from multimodalpy import _cli, network
+
+    info: dict = {}
+    _osm.download_osm(_boundary(), modes=["walking"], source_info=info)
+    assert info["osm_source"] == "geofabrik"
+    manifest = network.download_network("Test", output_dir=tmp_path)
+    assert manifest["osm_source"] == "geofabrik"
+    assert len(geofabrik["downloads"]) == 2
+
+    called: list = []
+    monkeypatch.setattr(
+        network, "download_network", lambda **kwargs: called.append(kwargs) or {}
+    )
+    _cli.main(["--area", "Valencia"])
+    assert called[0]["osm_source"] == "geofabrik"
