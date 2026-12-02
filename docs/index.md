@@ -68,6 +68,12 @@ data it downloads keep their own licences: OpenStreetMap data is
 for attribution in anything made from it, and each GTFS feed has the licence
 its publisher gives it (listed on the National Access Point for Spain's feeds).
 
+multimodalpy is maintained by Aida Villalba Ortiz
+([Universitat Politècnica de València](https://www.upv.es/ficha-personal/AIVILOR)),
+ who is committed to maintaining it for at least the next two years. 
+On the use of generative AI in its development, see [CONTRIBUTING.md]
+(https://github.com/aivilor/multimodalpy/blob/main/CONTRIBUTING.md#use-of-generative-ai).
+
 ## User guides
 
 ```{toctree}

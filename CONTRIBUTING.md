@@ -70,6 +70,20 @@ Please do not open a public issue for security-sensitive bugs. Instead, email th
 
 This project follows the [Code of Conduct](CODE_OF_CONDUCT.md). By participating, you agree to abide by its terms.
 
+## Use of generative AI
+
+multimodalpy is developed with the help of generative AI. From version 1.0.0,
+Claude (Anthropic) has been used in an agentic workflow to write some of the 
+tests and documentation of each change, from specifications and reviews
+by the maintainer. Every change is reviewed by themaintainer, applied as 
+separate commits and tested in CI; the multimodal modelis checked against a 
+hand-built test network whose expected results are computed independently 
+of the package.
+
+Contributions made with AI tools are welcome. Say so in the pull request (which
+tool, and for what), and make sure you understand, have tested and can maintain
+what you submit.
+
 ## Questions?
 
-If anything here is unclear, open an issue and ask — improving these docs based on real questions is itself a welcome contribution.
+Open an issue, or email aivilor@upv.es

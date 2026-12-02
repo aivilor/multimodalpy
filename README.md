@@ -73,6 +73,12 @@ every column. Report bugs and ask for features in the
 see [CONTRIBUTING.md](CONTRIBUTING.md) and the
 [Code of Conduct](CODE_OF_CONDUCT.md).
 
+multimodalpy is maintained by Aida Villalba Ortiz
+([Universitat Politècnica de València](https://www.upv.es/ficha-personal/AIVILOR)),
+ who is committed to maintaining it for at least the next two years. 
+On the use of generative AI in its development, see [CONTRIBUTING.md]
+(CONTRIBUTING.md#use-of-generative-ai).
+
 ## License
 
 multimodalpy is released under the [MIT license](LICENSE). The data it
