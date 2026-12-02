@@ -9,7 +9,7 @@ ready-made citation (APA, BibTeX) from
 
 > Villalba Ortiz, A. (2026). *multimodalpy: Multimodal transport networks from
 > OpenStreetMap and GTFS data* (Version X.Y.Z) [Computer software].
-> https://doi.org/10.5281/zenodo.NNNNNNN
+> https://doi.org/10.5281/zenodo.24744423
 
 ```bibtex
 @software{villalba_multimodalpy,
@@ -17,7 +17,7 @@ ready-made citation (APA, BibTeX) from
   title     = {multimodalpy: Multimodal transport networks from
                OpenStreetMap and GTFS data},
   year      = {2026},
-  doi       = {10.5281/zenodo.NNNNNNN},
+  doi       = {10.5281/zenodo.24744423},
   url       = {https://github.com/aivilor/multimodalpy},
   license   = {MIT}
 }
