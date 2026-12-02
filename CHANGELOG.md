@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-11-30
+## [1.0.0] - 2026-12-02
 
 The multimodal network: walking, bus, train, cycling and driving as the layers
 of one network, with isochrones and shortest paths on it, for a study area
