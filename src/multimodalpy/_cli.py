@@ -17,8 +17,10 @@ from __future__ import annotations
 
 import argparse
 import re
+from pathlib import Path
 
 from . import network
+from ._osm import OSM_SOURCES
 from .network import FORMATS
 
 
@@ -111,6 +113,59 @@ def _add_gtfs_options(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_multimodal_options(parser: argparse.ArgumentParser) -> None:
+    """Add the multimodal network and its options."""
+    parser.add_argument(
+        "--multimodal",
+        action="store_true",
+        help=(
+            "Also build the multimodal network (walking, bus, train, bike and "
+            "driving as one network), written in multimodal/. Needs walking, "
+            "bus or train, and --gtfs-service-date."
+        ),
+    )
+    parser.add_argument(
+        "--parking-seconds",
+        action="append",
+        metavar="MODE=SECONDS",
+        help=(
+            "With --multimodal: seconds to park a vehicle and walk away, e.g. "
+            "driving=420 (defaults: driving=300, bike=60). Repeat it for both."
+        ),
+    )
+    parser.add_argument(
+        "--max-access-m",
+        type=float,
+        default=500.0,
+        help=(
+            "With --multimodal: furthest a stop may be from the walking network, "
+            "in metres (default 500)."
+        ),
+    )
+
+
+def _multimodal_arguments(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> dict:
+    """Return the multimodal keyword arguments of download_network/build_network."""
+    parking: dict[str, float] = {}
+    for value in args.parking_seconds or []:
+        match = re.fullmatch(r"([\w-]+)=(\d+(?:\.\d+)?)", value.strip())
+        if not match:
+            parser.error(
+                "--parking-seconds: expected MODE=SECONDS, e.g. driving=420; "
+                f"got {value!r}"
+            )
+        parking[match.group(1)] = float(match.group(2))
+    if parking and not args.multimodal:
+        parser.error("--parking-seconds only applies with --multimodal")
+    return {
+        "multimodal": args.multimodal,
+        "parking_seconds": parking or None,
+        "max_access_m": args.max_access_m,
+    }
+
+
 def _gtfs_arguments(parser: argparse.ArgumentParser, args: argparse.Namespace) -> dict:
     """Return the GTFS keyword arguments of download_network/build_network."""
     try:
@@ -140,9 +195,11 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         prog="multimodalpy",
         description=(
-            "Download the transport networks of a Spanish municipality, or of "
-            "your own study area, and write them to disk. To build them from "
-            "files you already have instead: multimodalpy build --help."
+            "Download the transport networks of a study area (a Spanish "
+            "municipality by name, or a polygon of your own anywhere), join "
+            "them into a multimodal network with --multimodal, and write them "
+            "to disk. To build them from files you already have instead: "
+            "multimodalpy build --help."
         ),
     )
     _add_area_options(parser)
@@ -164,16 +221,37 @@ def main(argv: list[str] | None = None) -> None:
         help="Don't add the roads joining the parts of a multi-part municipality.",
     )
     parser.add_argument(
+        "--osm-source",
+        choices=OSM_SOURCES,
+        default="geofabrik",
+        help=(
+            "Where the walking, bike and driving networks come from: a "
+            "Geofabrik extract (download.geofabrik.de) or an Overpass server "
+            "(default: geofabrik)."
+        ),
+    )
+    parser.add_argument(
+        "--keep-osm-pbf",
+        action="store_true",
+        help=(
+            "With --osm-source geofabrik, keep the OpenStreetMap data cropped "
+            "to the area in osm_pbf/, for 'multimodalpy build --osm-pbf'."
+        ),
+    )
+    parser.add_argument(
         "--overpass-url",
         help=(
-            "Overpass API server for the OpenStreetMap networks "
+            "With --osm-source overpass: the Overpass API server "
             "(default: osmnx's, https://overpass-api.de/api)."
         ),
     )
     parser.add_argument(
         "--osm-timeout",
         type=float,
-        help="Seconds to wait for each Overpass answer (default: 180).",
+        help=(
+            "With --osm-source overpass: seconds to wait for each answer "
+            "(default: 180)."
+        ),
     )
     _add_gtfs_options(parser)
     parser.add_argument(
@@ -196,6 +274,7 @@ def main(argv: list[str] | None = None) -> None:
             "--no-keep-gtfs-zips deletes them."
         ),
     )
+    _add_multimodal_options(parser)
     args = parser.parse_args(arguments)
     if not (args.area or args.area_code or args.boundaries):
         parser.error("give the study area: --area, --area-code or --boundaries")
@@ -213,11 +292,14 @@ def main(argv: list[str] | None = None) -> None:
         province=args.province,
         buffer_m=args.buffer_m,
         connect_parts=args.connect_parts,
+        osm_source=args.osm_source,
+        keep_osm_pbf=args.keep_osm_pbf,
         overpass_url=args.overpass_url,
         osm_timeout=args.osm_timeout,
         gtfs_feeds=gtfs_feeds or None,
         keep_gtfs_zips=args.keep_gtfs_zips,
         **_gtfs_arguments(parser, args),
+        **_multimodal_arguments(parser, args),
     )
     print(summary(manifest))
 
@@ -247,6 +329,30 @@ def _build(arguments: list[str]) -> None:
         ),
     )
     parser.add_argument(
+        "--osm-pbf",
+        metavar="PATH",
+        help=(
+            "An OpenStreetMap file (.osm.pbf) holding the area, e.g. a "
+            "Geofabrik extract: the street networks of --pbf-modes are built "
+            "from it."
+        ),
+    )
+    parser.add_argument(
+        "--pbf-modes",
+        nargs="+",
+        default=["walking"],
+        help="With --osm-pbf: walking, bike and/or driving (default: walking).",
+    )
+    parser.add_argument(
+        "--no-connect-parts",
+        dest="connect_parts",
+        action="store_false",
+        help=(
+            "With --osm-pbf: don't add the roads joining the parts of a "
+            "multi-part municipality."
+        ),
+    )
+    parser.add_argument(
         "--gtfs-feed",
         action="append",
         metavar="[NAME=]PATH",
@@ -255,6 +361,7 @@ def _build(arguments: list[str]) -> None:
     _add_area_options(parser)
     _add_output_options(parser, what="clipping")
     _add_gtfs_options(parser)
+    _add_multimodal_options(parser)
     args = parser.parse_args(arguments)
     if not (args.area or args.area_code or args.boundaries):
         parser.error("give the study area: --area, --area-code or --boundaries")
@@ -265,12 +372,15 @@ def _build(arguments: list[str]) -> None:
             parser.error(f"--osm-network: expected MODE=PATH, got {value!r}")
         osm_networks[match.group(1)] = match.group(2)
     gtfs_feeds = [_feed_argument(value) for value in args.gtfs_feed or []]
-    if not (osm_networks or gtfs_feeds or args.source_dir):
-        parser.error("give --source-dir, --osm-network or --gtfs-feed")
+    if not (osm_networks or gtfs_feeds or args.source_dir or args.osm_pbf):
+        parser.error("give --source-dir, --osm-network, --osm-pbf or --gtfs-feed")
     manifest = network.build_network(
         osm_networks or None,
         gtfs_feeds or None,
         source_dir=args.source_dir,
+        osm_pbf=args.osm_pbf,
+        pbf_modes=args.pbf_modes,
+        connect_parts=args.connect_parts,
         area_name=args.area,
         boundaries_path=args.boundaries,
         area_code=args.area_code,
@@ -280,6 +390,7 @@ def _build(arguments: list[str]) -> None:
         formats=args.formats,
         buffer_m=args.buffer_m,
         **_gtfs_arguments(parser, args),
+        **_multimodal_arguments(parser, args),
     )
     print(summary(manifest))
 
@@ -315,6 +426,22 @@ def _peak_periods_argument(
     return periods
 
 
+def _osm_source_line(manifest: dict) -> str | None:
+    """Where the street networks came from, in a few words, or ``None``."""
+    source = manifest.get("osm_source")
+    if source == "geofabrik":
+        extracts = ", ".join(str(e["id"]) for e in manifest.get("osm_extracts", []))
+        where = f"Geofabrik ({extracts})"
+    elif source == "pbf":
+        where = Path(str(manifest.get("osm_pbf"))).name
+    elif source == "overpass":
+        return f"Overpass ({manifest.get('overpass_server')})"
+    else:
+        return None
+    date = manifest.get("osm_data_date")
+    return f"{where}, data of {str(date)[:10]}" if date else where
+
+
 def summary(manifest: dict) -> str:
     """Summarize in a few lines what download_network or build_network wrote."""
     from ._osm import _network_type
@@ -330,6 +457,9 @@ def summary(manifest: dict) -> str:
             streets.append(label)
     if streets:
         lines.append(f"  streets: {', '.join(streets)}")
+        source = _osm_source_line(manifest)
+        if source:
+            lines.append(f"  streets from: {source}")
     datasets = manifest.get("gtfs_datasets") or []
     if datasets:
         lines.append(f"  bus/train: {len(datasets)} feed(s): {', '.join(datasets)}")
@@ -345,4 +475,21 @@ def summary(manifest: dict) -> str:
     ]
     if unused:
         lines.append(f"  GTFS not used: {', '.join(unused)} (see gtfs_report.csv)")
+    multimodal = manifest.get("multimodal")
+    if multimodal:
+        if multimodal.get("written"):
+            sizes = ", ".join(
+                f"{layer} {count}"
+                for layer, count in multimodal.get("layers", {}).items()
+                if count
+            )
+            lines.append(f"  multimodal: {multimodal['folder']}/ ({sizes} nodes)")
+            missing = multimodal.get("stops_without_access") or []
+            if missing:
+                lines.append(
+                    f"  multimodal: {len(missing)} stop(s) without walking access "
+                    "(see manifest.json)"
+                )
+        else:
+            lines.append(f"  multimodal not written: {multimodal.get('reason')}")
     return "\n".join(lines)

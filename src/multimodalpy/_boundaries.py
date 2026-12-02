@@ -664,24 +664,37 @@ def _area_from_geometry(
     the INE codes of the provinces holding at least ``MIN_PROVINCE_SHARE``
     of the area (largest share first), and the INE codes and names of the
     municipalities that pass ``MIN_MUNICIPALITY_SHARE`` (by code).
+
+    An area outside the covered territory (anywhere else in the world) has
+    no province and no municipality: three empty lists. One that only
+    grazes it (no province holds ``MIN_PROVINCE_SHARE``) gets no province
+    either, with a ``UserWarning``: the NAP has no feeds for it.
     """
     import geopandas as gpd
 
-    area = gdf.to_crs(_AREA_CRS).geometry.make_valid().union_all()
-    if area.is_empty or area.area <= 0:
+    polygons = gdf.geometry.make_valid()
+    local = polygons.to_crs(polygons.estimate_utm_crs())
+    if local.union_all().is_empty or local.area.sum() <= 0:
         raise ValueError(
             "The boundaries file has no polygon with an area: the study area "
             "must be a polygon (points and lines are not accepted)."
         )
 
+    # Only the municipalities near the area are read; far from Spain, none.
     municipalities = gpd.read_file(
         _default_boundaries_path(),
-        bbox=gpd.GeoSeries([area], crs=_AREA_CRS),
+        bbox=gpd.GeoSeries([polygons.to_crs("EPSG:4326").union_all()], crs=4326),
     )
+    if municipalities.empty:
+        return [], [], []
+    # The equal-area CRS is European: only used for an area near Spain.
+    area = polygons.to_crs(_AREA_CRS).union_all()
     municipalities = municipalities.to_crs(_AREA_CRS)
     overlap = municipalities.geometry.make_valid().intersection(area).area
     municipalities = municipalities.assign(_overlap=overlap)
     municipalities = municipalities.loc[municipalities["_overlap"] > 0]
+    if municipalities.empty:
+        return [], [], []
 
     total = area.area
     covered = municipalities["_overlap"].sum() / total
@@ -699,17 +712,21 @@ def _area_from_geometry(
         selected.index, key=lambda code: (-round(selected[code], 6), code)
     )
     if not selected:
-        raise ValueError(
-            "The study area is outside the area covered by the library: no "
-            f"province holds at least {MIN_PROVINCE_SHARE:.0%} of it "
-            f"({covered:.0%} of it lies within the municipal boundaries). "
-            f"{_COVERAGE_NOTE}."
+        warnings.warn(
+            f"Only {covered:.0%} of the study area is within the Spanish "
+            f"municipal boundaries ({_COVERAGE_NOTE}), and no province holds "
+            f"{MIN_PROVINCE_SHARE:.0%} of it: it is treated as an area outside "
+            "Spain. The NAP has no bus or train feeds for it; give them with "
+            "gtfs_feeds.",
+            UserWarning,
+            stacklevel=3,
         )
+        return [], [], []
     if covered < 1 - MIN_PROVINCE_SHARE:
         warnings.warn(
             f"{1 - covered:.0%} of the study area is outside the municipal "
             "boundaries (sea, or outside the covered area): no bus or train "
-            f"data is downloaded there. {_COVERAGE_NOTE}.",
+            f"data is downloaded there from the NAP. {_COVERAGE_NOTE}.",
             UserWarning,
             stacklevel=3,
         )
@@ -766,11 +783,13 @@ def find_area(
       looked up in the packaged municipal boundaries.
     - **By geometry** (``boundaries_path``): the polygons in the file
       (several are merged into one) are the study area, whatever their
-      columns. They are crossed with the packaged municipal boundaries to
-      know which provinces and municipalities the area overlaps; a
-      province counts when it holds at least 5% of the area
-      (``MIN_PROVINCE_SHARE``). Its GTFS feeds are then downloaded, and
-      everything is clipped to your polygon.
+      columns, anywhere in the world. They are crossed with the packaged
+      municipal boundaries to know which Spanish provinces and
+      municipalities the area overlaps; a province counts when it holds at
+      least 5% of the area (``MIN_PROVINCE_SHARE``), and its GTFS feeds
+      are then downloaded from the NAP. An area outside Spain has none: its
+      bus and train feeds are given with ``gtfs_feeds``. Everything is
+      clipped to your polygon.
 
     Parameters
     ----------
@@ -785,9 +804,10 @@ def find_area(
         Shapefile (``.shp``), GeoJSON (``.geojson`` / ``.json``) or
         GeoPackage (``.gpkg``; with several layers, the only one with
         polygons) with the study area. It must have a CRS (any one: it's
-        converted); the area
-        must overlap the covered territory: peninsular Spain, the Balearic
-        Islands, Ceuta and Melilla (not the Canary Islands).
+        converted). The area may lie anywhere; only inside the territory the
+        municipal boundaries cover (peninsular Spain, the Balearic Islands,
+        Ceuta and Melilla, not the Canary Islands) does it get provinces,
+        municipalities and the NAP's feeds.
     area_code : str, optional
         The municipality's 5-digit INE code (``"46250"``) or its full
         INSPIRE NATCODE (``"34104646250"``), to pick it exactly. Only by
@@ -805,9 +825,9 @@ def find_area(
 
         - ``area_name``: the label used for the output files;
         - ``prov_codes`` / ``prov_names``: INE codes and names of the
-          provinces, whose GTFS feeds are downloaded;
+          provinces, whose GTFS feeds are downloaded (empty outside Spain);
         - ``mun_codes`` / ``mun_names``: INE codes and names of the
-          municipalities in the area;
+          municipalities in the area (empty outside Spain);
         - ``match_col``, ``match_val``, ``match_rows`` and
           ``area_code``: how the name was found (empty by geometry, except
           ``match_rows``, the number of polygons merged);
@@ -820,9 +840,8 @@ def find_area(
         lists them, so ``area_code`` or ``province`` can choose one.
     ValueError
         If no municipality matches; if ``boundaries_path`` is not a
-        Shapefile, GeoJSON or GeoPackage, has no CRS or lies outside the covered
-        territory; or if ``area_code`` or ``province`` are given with
-        ``boundaries_path``.
+        Shapefile, GeoJSON or GeoPackage, has no CRS or no polygon; or if
+        ``area_code`` or ``province`` are given with ``boundaries_path``.
 
     Examples
     --------
@@ -831,6 +850,9 @@ def find_area(
     >>> castejon = find_area("Castejón", province="Navarra")  # doctest: +SKIP
     >>> metro = find_area(boundaries_path="pateval.geojson")  # doctest: +SKIP
     >>> metro[["prov_names", "mun_names"]]  # doctest: +SKIP
+    >>> lisboa = find_area(boundaries_path="lisboa.geojson")  # doctest: +SKIP
+    >>> lisboa["prov_codes"].iloc[0]  # doctest: +SKIP
+    []
     """
     import geopandas as gpd
 

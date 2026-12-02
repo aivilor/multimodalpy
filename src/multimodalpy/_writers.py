@@ -302,6 +302,41 @@ def _gtfs_to_graph_json(
     return _write_node_link_json(graph, output_path)
 
 
+def _multimodal_to_graph_json(
+    nodes: gpd.GeoDataFrame, edges: gpd.GeoDataFrame, output_path: Path
+) -> Path:
+    """Write the multimodal network's layers as NetworkX node-link JSON.
+
+    A node per node-layer, keyed ``<layer>/<node_id>`` (the same street
+    node is in several layers), with its columns, ``x`` and ``y``; an edge
+    per edge of the edges layer, with its columns (infinite weights as
+    ``null``) and ``geometry`` as WKT.
+    """
+    import networkx as nx
+
+    graph = nx.MultiDiGraph(crs=str(edges.crs) if edges.crs is not None else None)
+    node_columns = [column for column in nodes.columns if column != "geometry"]
+    for row in nodes.itertuples(index=False):
+        values = row._asdict()
+        geom = values.pop("geometry")
+        attrs = {column: _graph_value(values[column]) for column in node_columns}
+        attrs["x"] = float(geom.x) if geom is not None else None
+        attrs["y"] = float(geom.y) if geom is not None else None
+        graph.add_node(f"{values['layer']}/{values['node_id']}", **attrs)
+    edge_columns = [column for column in edges.columns if column != "geometry"]
+    for row in edges.itertuples(index=False):
+        values = row._asdict()
+        geom = values.pop("geometry")
+        attrs = {column: _graph_value(values[column]) for column in edge_columns}
+        attrs["geometry"] = None if geom is None else geom.wkt
+        graph.add_edge(
+            f"{values['from_layer']}/{values['from_node']}",
+            f"{values['to_layer']}/{values['to_node']}",
+            **attrs,
+        )
+    return _write_node_link_json(graph, output_path)
+
+
 # ---------------------------------------------------------------------------
 # Sparse matrix (CSR, matrix.npz)
 # ---------------------------------------------------------------------------

@@ -1,0 +1,5 @@
+route_id,service_id,trip_id
+1,WD,b1_0710
+1,WD,b1_0740
+1,WD,b1_0810
+1,WD,b1_0910

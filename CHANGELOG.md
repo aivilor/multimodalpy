@@ -7,6 +7,111 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-02
+
+The multimodal network: walking, bus, train, cycling and driving as the layers
+of one network, with isochrones and shortest paths on it, for a study area
+anywhere. Three changes need attention when upgrading: the street networks
+come from Geofabrik by default (`osm_source="overpass"` for the previous
+behaviour), `find_area()` no longer raises for an area outside Spain, and
+`weight` in the analyses defaults to the network's own default weight.
+
+### Added
+- The multimodal network: `download_network(multimodal=True)` and
+  `build_network(multimodal=True)` (command line: `--multimodal`) join walking,
+  bus, train, bike and driving into one network, written in `multimodal/` in
+  every format and always as `multimodal/matrix.npz`. Each stop of each line is
+  a node of the `bus` or `train` layer (by the line's own `route_type`, so
+  several feeds share a layer and mixed feeds are split line by line); stops are
+  boarded on foot from the nearest walking node within `max_access_m` (500 m),
+  paying the walk and half the headway of the line, and left on foot; a bike or
+  car can be parked at any node shared with the walking network
+  (`parking_seconds`, 300 s by car and 60 s by bike by default). Weights are
+  scenarios: `length` and the mean and median travel times, for the whole day
+  and each period. It needs a walking network, bus or train, and
+  `gtfs_service_date`. The manifest describes it under `multimodal`, with the
+  stops that have no walking access.
+- GTFS edges have a `length` in metres, measured along the trips' shape
+  (`shapes.txt`) between the two stops, or in a straight line where the feed
+  has no shape for the trip or a stop is more than 100 m from it; `len_src`
+  says which (`shape` or `straight`). A line that passes the same stop twice is
+  measured in the order of its calls. The multimodal network needs this length.
+- Version 2 of the matrix format, for the multimodal network: the
+  supra-adjacency matrix of its five layers (walking, bus, train, bike,
+  driving), each in a contiguous block of rows (`layer_offsets` in `meta`),
+  the vehicle group of each layer (`layer_groups`) and an `edge_type` per edge
+  (`street`, `transit`, `board`, `alight`, `park`). `read_matrix()` reads
+  versions 1 and 2; the networks of one mode are still written as version 1.
+- Street networks from Geofabrik: `download_network(osm_source="geofabrik")`
+  downloads the smallest OpenStreetMap extract of
+  [Geofabrik](https://download.geofabrik.de) that holds the area (or a few
+  neighbouring ones at a border, when cheaper than the country), with pyrosm,
+  into a cache shared by every download, and downloads it again only when
+  Geofabrik has a newer one (daily). It is cropped to the area and every
+  network is built from it with osmnx's filters and steps, so it is the
+  network Overpass gives for the same data. The manifest records
+  `osm_source`, the extracts (`osm_extracts`) and the date of their data
+  (`osm_data_date`), or the `overpass_server`. `keep_osm_pbf=True` keeps the
+  cropped data in `osm_pbf/<area>.osm.pbf`. Command line: `--osm-source`,
+  `--keep-osm-pbf`.
+- `build_network(osm_pbf=..., pbf_modes=[...])` builds the street networks of
+  an OpenStreetMap file of your own (a Geofabrik extract, the file kept by a
+  download), cropped to the study area as a download is; `connect_parts`
+  applies to them. Command line: `multimodalpy build --osm-pbf FILE
+  --pbf-modes walking driving`.
+- pyrosm (0.29.1 or later) and osmium (4.0 or later) are new dependencies;
+  shapely 2.1 or later is now needed (pyrosm's minimum).
+
+- Isochrones and shortest paths on the multimodal network: `isochrones()` and
+  `shortest_path()` take `output/multimodal` (or `mode="multimodal"`). Trips
+  start and end on foot, at walking nodes; `weight` is a scenario (`tts_m` by
+  default, `tts_md_mor`, `length`...), and `shortest_path()` reports the time
+  and length of the same period. Isochrones draw the walking network reached
+  by any means.
+- `vehicles` in `isochrones()` and `shortest_path()`: a bike or car of one's
+  own on the multimodal network, `{"driving": "origin"}` to start with it, or
+  `{"driving": node_id_or_point}` for one parked elsewhere, which the trip may
+  walk to and pick up. It is parked at a node shared with the walking network
+  before the destination. Without it, no vehicle is used.
+
+- Study areas outside Spain: `boundaries_path` may be a polygon anywhere. It
+  has no provinces or municipalities; its streets come from OpenStreetMap
+  (Geofabrik covers the world) and its bus and train from `gtfs_feeds`, without
+  asking the NAP or needing an API key. Without `gtfs_feeds`, bus and train are
+  skipped with a warning.
+
+### Changed
+- `find_area(boundaries_path=...)` no longer raises `ValueError` for an area
+  outside the territory the municipal boundaries cover, or where no province
+  holds 5% of it: it returns the area with no provinces and no municipalities
+  (with a `UserWarning` when part of it is in Spain).
+- `weight` in `isochrones()` and `shortest_path()` defaults to the network's
+  own default weight (`tts` on street networks, so nothing changes there;
+  `tts_m` on the multimodal network) instead of always `"tts"`.
+- **The street networks come from Geofabrik by default** instead of the
+  Overpass API: `osm_source="geofabrik"`. A region is downloaded once a day at
+  most, whatever the number of study areas, instead of one query per area to an
+  often busy Overpass server. The previous behaviour stays
+  available with `osm_source="overpass"` (`--osm-source overpass`), with
+  `overpass_url` and `osm_timeout` as before. The networks are the same for the
+  same data; only the date of the data may differ (Geofabrik's extracts are
+  regenerated every night).
+- The geometry of a GTFS edge follows the trips' shape between its two stops
+  when the feed has shapes, instead of a straight line. Which edges are kept in
+  the study area does not change: it is still decided on the straight segment.
+
+- The documentation is reorganised on Read the Docs: Installation, Getting
+  Started, a User Guide led by the multimodal network and its model, tutorials
+  for the Valencia metropolitan area and for Almada (Portugal), and the User
+  and Internals References. The README is a short overview that links to it,
+  and the package, the command line and `CITATION.cff` no longer describe it as
+  Spain-only. Issue templates for bug reports and feature requests.
+
+### Fixed
+- Building the GTFS edges no longer fails on a feed with no trip on
+  `gtfs_service_date` when pandas stores text with pyarrow (pyrosm brings
+  pyarrow in).
+
 ## [0.7.0] - 2026-11-26
 
 A review of the code before the multimodal network (1.0.0), and
@@ -598,7 +703,8 @@ default.
   GeoPackage, and NetworkX graph output formats.
 - Published to TestPyPI for pre-release testing.
 
-[Unreleased]: https://github.com/aivilor/multimodalpy/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/aivilor/multimodalpy/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/aivilor/multimodalpy/compare/v0.7.0...v1.0.0
 [0.1.3]: https://github.com/aivilor/multimodalpy/compare/v0.1.2...v0.1.3
 [0.1.1]: https://github.com/aivilor/multimodalpy/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/aivilor/multimodalpy/releases/tag/v0.1.0

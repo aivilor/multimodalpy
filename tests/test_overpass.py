@@ -143,7 +143,7 @@ def test_download_osm_raises_the_clear_error(monkeypatch):
 
     boundary = gpd.GeoDataFrame(geometry=[box(-0.4, 39.4, -0.3, 39.5)], crs=4326)
     with pytest.raises(OSMDownloadError, match="bike network"):
-        _osm.download_osm(boundary, modes=["bicicleta"])
+        _osm.download_osm(boundary, modes=["bicicleta"], osm_source="overpass")
 
 
 # ---------------------------------------------------------------------------
@@ -423,6 +423,7 @@ def test_download_osm_uses_the_settings(osmnx_defaults, monkeypatch):
         _osm.download_osm(
             boundary,
             modes=["walking"],
+            osm_source="overpass",
             overpass_url="https://overpass.example/api",
             osm_timeout=300,
         )

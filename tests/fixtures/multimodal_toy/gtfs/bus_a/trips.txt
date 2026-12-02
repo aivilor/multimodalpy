@@ -1,0 +1,11 @@
+route_id,service_id,trip_id,shape_id
+1,WD,1_0630,S_1
+1,WD,1_0700,S_1
+1,WD,1_0730,S_1
+1,WD,1_0800,S_1
+1,WD,1_0830,S_1
+1,WD,1_0930,S_1
+1,WD,1_1100,S_1
+1,WE,1_we_0745,S_1
+C,WD,C_0715,S_C
+C,WD,C_0815,S_C

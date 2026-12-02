@@ -33,6 +33,7 @@ from zipfile import BadZipFile, ZipFile
 if TYPE_CHECKING:
     import geopandas as gpd
     import pandas as pd
+    from shapely.geometry import LineString
 
 from ._boundaries import study_area_geometry
 from ._nap import download_gtfs_nap_zips
@@ -164,6 +165,42 @@ def _read_optional_gtfs_table(
         return None
 
 
+def read_gtfs_shapes(feed_path: str | Path) -> dict[str, LineString]:
+    """Read the trip shapes of a feed (``shapes.txt``) as lines in EPSG:4326.
+
+    One line per ``shape_id``, through its points in ``shape_pt_sequence``
+    order. Points without valid coordinates are dropped, and so are shapes
+    left with fewer than two different points. A feed without
+    ``shapes.txt`` (it is optional) gives an empty dict.
+    """
+    import pandas as pd
+    from shapely.geometry import LineString
+
+    table = _read_optional_gtfs_table(feed_path, "shapes.txt")
+    columns = {"shape_id", "shape_pt_lat", "shape_pt_lon", "shape_pt_sequence"}
+    if table is None or table.empty or not columns <= set(table.columns):
+        return {}
+    points = pd.DataFrame(
+        {
+            "shape_id": table["shape_id"],
+            "lat": pd.to_numeric(table["shape_pt_lat"], errors="coerce"),
+            "lon": pd.to_numeric(table["shape_pt_lon"], errors="coerce"),
+            "seq": pd.to_numeric(table["shape_pt_sequence"], errors="coerce"),
+        }
+    ).dropna()
+    shapes: dict[str, LineString] = {}
+    for shape_id, group in points.sort_values(["shape_id", "seq"]).groupby(
+        "shape_id", sort=False
+    ):
+        coords = list(zip(group["lon"], group["lat"], strict=True))
+        # Repeated consecutive points add nothing and break nothing; a
+        # shape with a single place is not a line.
+        coords = [p for i, p in enumerate(coords) if i == 0 or p != coords[i - 1]]
+        if len(coords) >= 2:
+            shapes[str(shape_id)] = LineString(coords)
+    return shapes
+
+
 def _existing_columns(df: pd.DataFrame, columns: list[str]) -> list[str]:
     return [column for column in columns if column in df.columns]
 
@@ -211,6 +248,206 @@ def _filter_records_by_geometry(records: pd.DataFrame, filter_geometry) -> pd.Da
         pd.MultiIndex.from_frame(inside)
     )
     return records[keep]
+
+
+# ---------------------------------------------------------------------------
+# Segment lengths along the trip shapes
+# ---------------------------------------------------------------------------
+#: Furthest a stop may be from its trip's shape, in metres, for the shape to
+#: measure the segments that start or end at it. Further away, the shape is
+#: probably not the trip's real path there (a wrong shape_id, a stop moved):
+#: the segment is measured in a straight line instead.
+MAX_SHAPE_OFFSET_M = 100.0
+
+
+def _project_forward(line: Any, point: Any, start: float) -> tuple[float, float]:
+    """Position along ``line`` of ``point``, searching only from ``start`` on.
+
+    Returns the distance along the line (from its beginning) and the
+    distance from the point to the line. Searching forward keeps the stops
+    of a trip in order, so a line that passes twice by the same place (a
+    circular route) puts each call at the right pass.
+    """
+    from shapely.ops import substring
+
+    total = line.length
+    if start >= total:
+        end = line.interpolate(total)
+        return total, point.distance(end)
+    rest = substring(line, start, total)
+    return start + rest.project(point), point.distance(rest)
+
+
+def _segment_lengths(
+    records: pd.DataFrame, shapes: Mapping[str, Any] | None
+) -> tuple[pd.DataFrame, Any]:
+    """Length of every trip segment in ``records``, in metres.
+
+    Along the trip's shape (``shape_id`` in ``shapes``) between the
+    positions of its two stops; in a straight line when the trip has no
+    shape, or a stop is more than :data:`MAX_SHAPE_OFFSET_M` from it, or
+    both stops fall on the same point of the shape. Returns a table aligned
+    with ``records`` (``length``, ``length_source`` ``"shape"`` or
+    ``"straight"``, and for the shape ones ``shape_id``, ``shape_from`` and
+    ``shape_to``, the positions along the shape) and the metric CRS used.
+    Trips sharing a shape and a sequence of stops are measured once.
+    """
+    import geopandas as gpd
+    import numpy as np
+    import pandas as pd
+
+    out = pd.DataFrame(
+        {
+            "length": np.nan,
+            "length_source": "straight",
+            "shape_id": None,
+            "shape_from": np.nan,
+            "shape_to": np.nan,
+        },
+        index=records.index,
+    )
+    if records.empty:
+        return out, None
+    starts = gpd.GeoSeries.from_xy(
+        records["from_stop_lon"], records["from_stop_lat"], crs=SOURCE_CRS
+    )
+    crs = starts.estimate_utm_crs()
+    starts = starts.to_crs(crs)
+    ends = gpd.GeoSeries.from_xy(
+        records["to_stop_lon"], records["to_stop_lat"], crs=SOURCE_CRS
+    ).to_crs(crs)
+    straight = starts.distance(ends, align=False).to_numpy()
+    out["length"] = straight
+    if not shapes or "shape_id" not in records.columns:
+        return out, crs
+
+    shape_ids = records["shape_id"].astype("string")
+    usable = shape_ids.isin(list(shapes)).fillna(False).to_numpy(dtype=bool)
+    if not usable.any():
+        return out, crs
+    lines = gpd.GeoSeries(list(shapes.values()), index=list(shapes), crs=SOURCE_CRS)
+    lines = lines.to_crs(crs)
+
+    work = pd.DataFrame(
+        {
+            "trip_id": records["trip_id"].to_numpy(),
+            "shape_id": shape_ids.to_numpy(),
+            "seq": pd.to_numeric(records["stop_sequence"], errors="coerce").to_numpy(),
+            "from_node": records["from_node"].astype(str).to_numpy(),
+            "to_node": records["to_node"].astype(str).to_numpy(),
+            "row": np.arange(len(records)),
+        }
+    )[usable].sort_values(["trip_id", "seq"])
+
+    lengths = out["length"].to_numpy(dtype=float).copy()
+    sources = out["length_source"].to_numpy(dtype=object).copy()
+    shape_col = out["shape_id"].to_numpy(dtype=object).copy()
+    froms = out["shape_from"].to_numpy(dtype=float).copy()
+    tos = out["shape_to"].to_numpy(dtype=float).copy()
+    measured: dict[tuple, list[tuple[float, float, float, float]]] = {}
+    for _, trip in work.groupby("trip_id", sort=False):
+        shape_id = trip["shape_id"].iloc[0]
+        rows = trip["row"].to_numpy()
+        key = (
+            shape_id,
+            tuple(trip["from_node"]),
+            tuple(trip["to_node"]),
+        )
+        if key not in measured:
+            line = lines[shape_id]
+            positions: list[tuple[float, float, float, float]] = []
+            position, offset, previous_stop = 0.0, 0.0, None
+            for row, from_node in zip(rows, trip["from_node"], strict=True):
+                if from_node != previous_stop:  # not the end of the last one
+                    position, offset = _project_forward(
+                        line, starts.iloc[row], position
+                    )
+                start_position, start_offset = position, offset
+                position, offset = _project_forward(line, ends.iloc[row], position)
+                positions.append((start_position, position, start_offset, offset))
+                previous_stop = trip["to_node"].iloc[len(positions) - 1]
+            measured[key] = positions
+        for row, (a, b, offset_a, offset_b) in zip(rows, measured[key], strict=True):
+            along = b - a
+            coherent = max(offset_a, offset_b) <= MAX_SHAPE_OFFSET_M and not (
+                along < 1.0 and straight[row] > 10.0
+            )
+            if coherent:
+                lengths[row] = along
+                sources[row] = "shape"
+                shape_col[row] = shape_id
+                froms[row], tos[row] = a, b
+    out["length"] = lengths
+    out["length_source"] = sources
+    out["shape_id"] = shape_col
+    out["shape_from"] = froms
+    out["shape_to"] = tos
+    return out, crs
+
+
+def _edge_lengths(
+    edges: pd.DataFrame,
+    group_cols: list[str],
+    shapes: Mapping[str, Any] | None,
+) -> pd.DataFrame:
+    """Length, its source and the shape geometry of every aggregated edge.
+
+    One row per group of ``group_cols`` (one edge), in the order of
+    ``edges.groupby(group_cols, dropna=False)``, so it lines up with the
+    aggregated edges without merging on the keys (an all-empty key column,
+    such as a feed without ``route_short_name``, would not merge). Each
+    row holds the median length of its trip
+    segments measured along a shape, or, if none is, the straight distance
+    between its stops; ``length_source`` says which. ``_shape_geometry`` is
+    the piece of shape between the two stops (EPSG:4326) for the most
+    common shape and positions among the edge's trips, ``None`` for a
+    straight edge.
+    """
+    import geopandas as gpd
+    import numpy as np
+    import pandas as pd
+    import shapely
+    from shapely.ops import substring
+
+    lengths, crs = _segment_lengths(edges, shapes)
+    work = lengths.assign(
+        _group=edges.groupby(group_cols, dropna=False, sort=True).ngroup()
+    )
+    rows = []
+    for _, group in work.groupby("_group", sort=True):
+        on_shape = group[group["length_source"] == "shape"]
+        geometry = None
+        if on_shape.empty:
+            length, source = float(group["length"].median()), "straight"
+        else:
+            length, source = float(on_shape["length"].median()), "shape"
+            # The most common shape and positions (to the decimetre) among
+            # the edge's trips; cut at the exact positions of one of them.
+            keyed = on_shape.assign(
+                _a=on_shape["shape_from"].round(1), _b=on_shape["shape_to"].round(1)
+            )
+            counts = keyed.groupby(["shape_id", "_a", "_b"], sort=True).size()
+            best = counts.sort_values(ascending=False, kind="stable").index[0]
+            chosen = keyed[
+                (keyed["shape_id"] == best[0])
+                & (keyed["_a"] == best[1])
+                & (keyed["_b"] == best[2])
+            ].iloc[0]
+            shape_id = chosen["shape_id"]
+            a, b = float(chosen["shape_from"]), float(chosen["shape_to"])
+            line = gpd.GeoSeries([shapes[shape_id]], crs=SOURCE_CRS).to_crs(crs)  # type: ignore[index]
+            # A cut right on a vertex repeats it: drop the repeated point.
+            piece = shapely.remove_repeated_points(substring(line.iloc[0], a, b))
+            if piece.geom_type == "LineString" and piece.length > 0:
+                geometry = gpd.GeoSeries([piece], crs=crs).to_crs(SOURCE_CRS).iloc[0]
+        rows.append(
+            {
+                "length": length if np.isfinite(length) else np.nan,
+                "length_source": source,
+                "_shape_geometry": geometry,
+            }
+        )
+    return pd.DataFrame(rows, columns=["length", "length_source", "_shape_geometry"])
 
 
 # ---------------------------------------------------------------------------
@@ -1058,12 +1295,18 @@ def _build_stop_to_stop_trip_records(
         ["trip_id", "stop_sequence"]
     )
 
+    # Numbers even with no rows: on an empty table ``apply`` keeps the text
+    # type of the column, which can't be subtracted with pyarrow strings.
     if "departure_time" in work.columns:
-        work["departure_seconds"] = work["departure_time"].apply(gtfs_time_to_seconds)
+        work["departure_seconds"] = pd.to_numeric(
+            work["departure_time"].apply(gtfs_time_to_seconds), errors="coerce"
+        )
     else:
         work["departure_seconds"] = float("nan")
     if "arrival_time" in work.columns:
-        work["arrival_seconds"] = work["arrival_time"].apply(gtfs_time_to_seconds)
+        work["arrival_seconds"] = pd.to_numeric(
+            work["arrival_time"].apply(gtfs_time_to_seconds), errors="coerce"
+        )
     else:
         work["arrival_seconds"] = work["departure_seconds"]
 
@@ -1310,6 +1553,7 @@ def build_gtfs_stop_to_stop_edges_gdf(
     include_hourly_summary: bool = True,
     records: pd.DataFrame | None = None,
     service_date: datetime.date | None = None,
+    shapes: Mapping[str, Any] | None = None,
 ) -> gpd.GeoDataFrame:
     """Build the stop-to-stop edges layer: one row per pair of stops.
 
@@ -1352,6 +1596,13 @@ def build_gtfs_stop_to_stop_edges_gdf(
     weekday/weekend columns count them under that day's type only: a
     Wednesday fills the ``*_weekday`` columns and leaves the ``*_weekend``
     ones empty.
+
+    ``shapes`` (``shape_id`` -> line, from :func:`read_gtfs_shapes`) gives
+    the ``length`` of each edge along its trips' shape, and its geometry
+    (see :func:`_edge_lengths`); without it, or for trips with no shape,
+    the length is the straight distance between the stops and the geometry
+    a straight line. ``length_source`` says which. The study area is
+    tested on the straight segment either way, as for the schedule.
     """
     import geopandas as gpd
     import pandas as pd
@@ -1418,6 +1669,11 @@ def build_gtfs_stop_to_stop_edges_gdf(
         "travel_time_seconds_max": ("travel_time_seconds", "max"),
     }
     grouped = edges.groupby(group_cols, dropna=False).agg(**aggregations).reset_index()
+    # Length along the trips' shape (or straight) and its geometry, one row
+    # per edge in the same order (the merges below keep it).
+    lengths = _edge_lengths(edges, group_cols, shapes)
+    for column in lengths.columns:
+        grouped[column] = lengths[column].to_numpy()
 
     # --- Option A: per-period columns
     # (peak_am / peak_pm / rest_of_day) ---
@@ -1541,6 +1797,14 @@ def build_gtfs_stop_to_stop_edges_gdf(
     )
     gdf = gpd.GeoDataFrame(grouped, geometry="geometry", crs=SOURCE_CRS)
     gdf = _filter_by_geometry(gdf, filter_geometry)
+    # Clipped on the straight segment (as the records and the schedule),
+    # then drawn along the shape where there is one.
+    along_shape = gdf["_shape_geometry"].notna()
+    if along_shape.any():
+        gdf.loc[along_shape, "geometry"] = gpd.GeoSeries(
+            gdf.loc[along_shape, "_shape_geometry"], crs=SOURCE_CRS
+        )
+    gdf = gdf.drop(columns="_shape_geometry")
     gdf["dataset_name"] = dataset_name
     gdf["layer_id"] = layer_id
     gdf["edge_id"] = _edge_ids(dataset_name, gdf)
@@ -1577,6 +1841,54 @@ def _warn_implausible_times(records: pd.DataFrame, filter_geometry, dataset_name
         )
 
 
+def count_departures(
+    records: pd.DataFrame,
+    peak_periods: Mapping[str, object] | None = None,
+) -> pd.DataFrame:
+    """Departures of each line from each stop, by period and for the day.
+
+    ``records`` are the trip segments of a feed (one per trip and pair of
+    consecutive stops, already limited to the service date, the hour range
+    and the study area). A trip departs from a stop when one of its
+    segments starts there, at that segment's departure time; the last stop
+    of a trip has no departure. Returns one row per line, stop and period:
+    ``route_id``, ``stop_id``, ``period`` (the code of the period, as in
+    the edge columns: ``pam``, ``ppm``, ``rod`` or those of
+    ``gtfs_peak_periods``; ``day`` for every hour kept) and ``departures``,
+    the number of different trips. A trip that calls at a stop twice (a
+    circular line) counts once. This is what the waiting time of the
+    multimodal network is computed from: half the length of the period
+    divided by the departures.
+    """
+    import pandas as pd
+
+    columns = ["route_id", "stop_id", "period", "departures"]
+    if records.empty or "route_id" not in records.columns:
+        return pd.DataFrame(columns=columns).astype({"departures": "Int64"})
+    codes = period_codes(peak_periods)
+    base = pd.DataFrame(
+        {
+            "route_id": records["route_id"].to_numpy(),
+            "stop_id": records["from_node"].to_numpy(),
+            "trip_id": records["trip_id"].to_numpy(),
+        }
+    )
+    in_period = base.assign(period=records["period"].map(codes).to_numpy())
+    every = pd.concat(
+        [in_period.dropna(subset=["period"]), base.assign(period="day")],
+        ignore_index=True,
+    )
+    table = (
+        every.groupby(["route_id", "stop_id", "period"], dropna=False, sort=True)[
+            "trip_id"
+        ]
+        .nunique()
+        .reset_index(name="departures")
+    )
+    table["departures"] = table["departures"].astype("Int64")
+    return table[columns]
+
+
 def normalize_gtfs_feed(
     feed_path: str | Path,
     *,
@@ -1590,6 +1902,7 @@ def normalize_gtfs_feed(
     include_hourly_summary: bool = True,
     include_schedule_table: bool = True,
     service_date: datetime.date | None = None,
+    departures: list[pd.DataFrame] | None = None,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, pd.DataFrame | None]:
     """Normalize a GTFS feed into (stops, edges, schedule).
 
@@ -1614,6 +1927,9 @@ def normalize_gtfs_feed(
     With ``service_date`` (a ``datetime.date``), only the trips that run
     that day are used, so ``trip_count`` is that day's number of trips;
     without it, every trip of the feed counts once, whatever days it runs.
+
+    ``departures``, if given, receives the departures of each line from
+    each stop of the area (:func:`count_departures`).
     """
     import pandas as pd
 
@@ -1624,6 +1940,7 @@ def normalize_gtfs_feed(
     calendar = _read_optional_gtfs_table(feed_path, "calendar.txt")
     calendar_dates = _read_optional_gtfs_table(feed_path, "calendar_dates.txt")
     frequencies = _read_optional_gtfs_table(feed_path, "frequencies.txt")
+    shapes = read_gtfs_shapes(feed_path)
 
     # The trip-segment records (times parsed, trips/routes/stops joined)
     # are the expensive part; build them once for both the edges layer and
@@ -1654,8 +1971,16 @@ def normalize_gtfs_feed(
         include_hourly_summary=include_hourly_summary,
         records=records,
         service_date=service_date,
+        shapes=shapes,
     )
     _warn_implausible_times(records, filter_geometry, dataset_name)
+    if departures is not None:
+        # The trips of the area, as the edges count them.
+        departures.append(
+            count_departures(
+                _filter_records_by_geometry(records, filter_geometry), peak_periods
+            )
+        )
     # The nodes are the stops the edges use, and only those: stops.txt
     # often lists stops no trip serves (a regional catalogue, stations,
     # entrances), and an edge crossing the boundary ends at a stop outside
@@ -1752,6 +2077,7 @@ def gtfs_edge_rename(
     rename = {
         "route_short_name": "route_sh",
         "route_long_name": "route_ln",
+        "length_source": "len_src",
         "trip_count": "trips",
         "days_of_week_summary": "days_week",
         "hourly_travel_times": "h_tts",
@@ -1800,6 +2126,8 @@ def gtfs_edge_columns(
         "route_short_name",
         "route_long_name",
         "route_type",
+        "length",
+        "length_source",
         "trip_count",
         "travel_time_seconds_mean",
         "travel_time_seconds_median",
@@ -2200,6 +2528,7 @@ def process_gtfs_feeds(
                     error=no_service,
                 )
                 continue
+            departures: list[pd.DataFrame] = []
             stops, stop_edges, schedule = normalize_gtfs_feed(
                 zip_path,
                 dataset_name=dataset_name,
@@ -2211,6 +2540,7 @@ def process_gtfs_feeds(
                 peak_periods=peak_periods,
                 include_schedule_table=include_schedule_table,
                 service_date=day,
+                departures=departures,
             )
         except Exception as exc:  # noqa: BLE001 - a corrupt feed shouldn't break everything
             logger.warning("Could not normalize feed %s: %s", zip_path.name, exc)
@@ -2264,5 +2594,7 @@ def process_gtfs_feeds(
             "edges": stop_edges,
             "schedule": schedule,
             "mode": mode,
+            # Not written: what the multimodal network's waits come from.
+            "departures": departures[0],
         }
     return results

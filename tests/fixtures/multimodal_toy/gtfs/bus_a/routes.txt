@@ -1,0 +1,3 @@
+route_id,agency_id,route_short_name,route_long_name,route_type
+1,bus_a,1,Line 1,3
+C,bus_a,C,Line C,3

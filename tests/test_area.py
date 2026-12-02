@@ -251,7 +251,9 @@ def test_download_osm_layers_uses_buffer_and_truncate_by_edge(packaged, monkeypa
 
     monkeypatch.setattr(ox, "graph_from_polygon", fake_graph_from_polygon)
     with pytest.raises(RuntimeError, match="stop after capturing"):
-        network.download_osm(boundary, modes=["walking"], buffer_m=300)
+        network.download_osm(
+            boundary, modes=["walking"], buffer_m=300, osm_source="overpass"
+        )
 
     assert captured["truncate_by_edge"] is True
     assert captured["polygon"].area > boundary.geometry.iloc[0].area

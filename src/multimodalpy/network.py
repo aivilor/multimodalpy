@@ -18,9 +18,10 @@ writes every network in the formats requested::
 layers in memory instead, for a study area from :func:`multimodalpy.find_area`.
 
 Modes are split between the two sources: "walking", "bike" and "driving"
-come from OpenStreetMap; "bus" and "train" from the official GTFS feeds of
-Spain's National Access Point (NAP), which needs a free API key, and from
-any feeds of your own (``gtfs_feeds``).
+come from OpenStreetMap; "bus" and "train" from GTFS feeds: those of your own
+(``gtfs_feeds``) and, for a study area in Spain, the official feeds of
+Spain's National Access Point (NAP), which needs a free API key. With
+``multimodal=True`` all of them are also joined into one multimodal network.
 """
 
 from __future__ import annotations
@@ -42,12 +43,13 @@ from ._boundaries import boundary_for_export, find_area
 from ._gtfs import download_gtfs
 from ._local_osm import OSMNetworkFileError, OSMSource, load_osm_network
 from ._nap import NAPAuthenticationError, missing_nap_key_message, resolve_nap_api_key
-from ._osm import OSM_NETWORK_TYPES, download_osm
+from ._osm import OSM_NETWORK_TYPES, _network_type, check_osm_source, download_osm
 from ._overpass import OSMDownloadError
 from ._text import slugify
 from ._writers import (
     MANIFEST_FILE,
     _gtfs_to_graph_json,
+    _multimodal_to_graph_json,
     _osm_layers_to_graph_json,
     _write_layers,
     _write_matrices,
@@ -206,8 +208,13 @@ def download_network(
     province: int | str | None = None,
     buffer_m: float = 0.0,
     connect_parts: bool = True,
+    osm_source: str = "geofabrik",
+    keep_osm_pbf: bool = False,
     overpass_url: str | None = None,
     osm_timeout: float | None = None,
+    multimodal: bool = False,
+    parking_seconds: dict[str, float] | None = None,
+    max_access_m: float = 500.0,
 ) -> dict:
     """Download a study area's transport networks and write them to disk.
 
@@ -231,10 +238,11 @@ def download_network(
     boundaries_path : str | Path, optional
         Shapefile (.shp), GeoJSON (.geojson) or GeoPackage (.gpkg) with
         your own study area: its polygons (merged into one) are the area,
-        whatever their columns, in any CRS (the file must define one). The
-        provinces holding at least 5% of it give the bus and train feeds;
-        everything is clipped to the polygon. It must overlap peninsular
-        Spain, the Balearic Islands, Ceuta or Melilla. Not combined with
+        whatever their columns, in any CRS (the file must define one),
+        anywhere in the world. The Spanish provinces holding at least 5% of
+        it give the NAP's bus and train feeds; an area outside Spain has
+        none, so its bus and train come only from ``gtfs_feeds``.
+        Everything is clipped to the polygon. Not combined with
         ``area_code`` or ``province``.
     crs : str
         Output CRS. Defaults to "EPSG:4326" (WGS84, universal). Set another
@@ -296,14 +304,15 @@ def download_network(
         :func:`build_network` for those. A feed with the same routes and
         stops in the area as one already written is not written again.
         Without a NAP API key, the NAP is skipped with a ``UserWarning`` and
-        only these feeds are used. Each one has a row in ``gtfs_report``
-        with ``source="user"``.
+        only these feeds are used; outside Spain they are the only feeds,
+        and no key is needed. Each one has a row in ``gtfs_report`` with
+        ``source="user"``.
     write_schedule : bool
         Also write the trip-by-trip schedule table for each GTFS feed.
         Disabled by default, since it's by far the heaviest part of a
         download.
     api_key : str, optional
-        NAP API key, only needed for "bus" / "train". If not given, it's
+        NAP API key, only needed for "bus" / "train" in Spain. If not given, it's
         read from the ``NAP_API_KEY`` environment variable or a ``.env``
         file in the working folder or one of its parents. It's checked
         before anything is downloaded: without a key, bus/train are
@@ -334,9 +343,26 @@ def download_network(
         Parts that can't be reached are listed in the manifest's
         ``unconnected_parts``. Defaults to True; has no effect on
         single-polygon municipalities.
+    osm_source : str
+        Where the walking, bike and driving networks come from:
+        ``"geofabrik"``, the smallest extract of OpenStreetMap that holds
+        the area from https://download.geofabrik.de (updated every day; a
+        few neighbouring ones for an area at a border), cropped to the
+        area; or ``"overpass"``, an Overpass API server (``overpass_url``,
+        ``osm_timeout``). Both build the same networks from the same data.
+        Extracts are kept in a cache shared by every download and
+        downloaded again only when Geofabrik has a newer one. The manifest
+        says which source, extracts and date of the data were used.
+        Defaults to ``"geofabrik"``; before multimodalpy 1.0.0 the networks
+        always came from Overpass.
+    keep_osm_pbf : bool
+        With ``osm_source="geofabrik"``, keep the OpenStreetMap data cropped
+        to the area as ``osm_pbf/<area>.osm.pbf``, to build the networks
+        again with ``build_network(osm_pbf=...)``. Defaults to False.
     overpass_url : str, optional
-        Overpass API server for the OpenStreetMap networks (all the modes
-        asked for are downloaded with a single query): its ``.../api``
+        With ``osm_source="overpass"``: the Overpass API server for the
+        OpenStreetMap networks (all the modes asked for are downloaded with
+        a single query): its ``.../api``
         address (e.g. ``"https://overpass.private.coffee/api"``; see the
         list of public instances in the OpenStreetMap wiki). Defaults to
         ``osmnx.settings.overpass_url`` (the public ``overpass-api.de``,
@@ -344,9 +370,32 @@ def download_network(
         (10, 20, 40 and 80 s) before giving up; there's no automatic switch
         to another server.
     osm_timeout : float, optional
-        Seconds to wait for each Overpass answer, also the time limit the
+        With ``osm_source="overpass"``: seconds to wait for each Overpass
+        answer, also the time limit the
         server is asked to respect. Defaults to osmnx's 180 s; a large area
         may need more.
+    multimodal : bool
+        Also build the multimodal network: walking, bus, train, bike and
+        driving as one network, where stops are boarded and left on foot
+        (waiting half the time between departures of the line on boarding)
+        and a bike or car can be parked to go on foot. Written in
+        ``multimodal/`` in every format of ``formats``, and always as
+        ``multimodal/matrix.npz``, the file :func:`isochrones` and
+        :func:`shortest_path` use. Needs ``"walking"`` and ``"bus"`` or
+        ``"train"`` in ``modes``, and ``gtfs_service_date`` (the waiting
+        times come from one day's departures). Defaults to False. See the
+        "Multimodal network" section of DATA_SCHEMA.md.
+    parking_seconds : dict, optional
+        With ``multimodal``: the time, in seconds, it takes to park each
+        vehicle and walk away, ``{"driving": 300, "bike": 60}`` by
+        default (looking for a space and walking from it by car; locking it
+        by bike). Search times vary a lot between places and times of day:
+        give your own. Only the vehicles given change.
+    max_access_m : float
+        With ``multimodal``: the furthest a stop may be from the walking
+        network, in metres (500 by default). A stop further from every
+        walking node can't be boarded or left; they are listed in the
+        manifest and reported with a ``UserWarning``.
 
     Returns
     -------
@@ -370,22 +419,35 @@ def download_network(
         (the NAP declares some feeds as both bus and rail) is skipped and
         listed in the manifest's ``skipped_datasets`` (``{dataset: mode}``).
 
+        ``osm_source`` says where the street networks came from, with
+        ``osm_extracts`` (Geofabrik: ``id``, ``name``, ``url`` and ``bytes``
+        of each extract) and ``osm_data_date`` (the date of their data), or
+        ``overpass_server``; ``osm_pbf_file`` is the file kept with
+        ``keep_osm_pbf``.
+
         If an OpenStreetMap network can't be downloaded (see
-        ``overpass_url``), the other networks are still downloaded and
+        ``osm_source``), the other networks are still downloaded and
         written: the failure is listed in the manifest's ``failed_modes``
         and reported with a ``UserWarning``. The walking, bike and driving
-        networks come from a single Overpass query, so when the server
-        fails it, all of them are listed.
+        networks come from a single Geofabrik extract or Overpass query, so
+        when it fails, all of them are listed.
 
     Raises
     ------
     OSMDownloadError
-        If no network at all could be downloaded because the Overpass
-        server failed (at capacity, timeout, lost connection).
+        If no network at all could be downloaded because Geofabrik or the
+        Overpass server failed (at capacity, timeout, lost connection).
     """
     if isinstance(modes, str):
         modes = [modes]
     output_formats, single_output_type = _output_formats(formats)
+    # A wrong source fails before anything is downloaded.
+    osm_source = check_osm_source(osm_source)
+    if keep_osm_pbf and osm_source != "geofabrik":
+        raise ValueError(
+            "keep_osm_pbf keeps the Geofabrik data cropped to the area: it "
+            f"needs osm_source='geofabrik' (received {osm_source!r})."
+        )
 
     osm_modes, nap_modes = _split_modes(modes)
     # Wrong hour options fail before anything is downloaded.
@@ -404,24 +466,18 @@ def download_network(
             "gtfs_feeds needs 'bus' or 'train' in modes: only the feeds of the "
             "modes asked for are processed."
         )
-
-    # Check the NAP key before downloading anything: otherwise a missing
-    # key only shows up after the OSM step, which can take minutes.
-    gtfs_error: str | None = None
-    if nap_modes:
-        api_key = resolve_nap_api_key(api_key)
-        if api_key is None:
-            gtfs_error = f"ValueError: {missing_nap_key_message()}"
-            skipped_what = (
-                "The NAP will be skipped and only gtfs_feeds used."
-                if feed_sources
-                else "Bus/train will be skipped."
-            )
-            warnings.warn(
-                f"{skipped_what} {missing_nap_key_message()}",
-                UserWarning,
-                stacklevel=2,
-            )
+    # And what the multimodal network can't be built without.
+    multimodal_options = (
+        _multimodal_options(
+            street_modes=[_network_type(mode)[1] for mode in osm_modes],
+            transit_requested=bool(nap_modes),
+            service_date=service_date,
+            parking_seconds=parking_seconds,
+            max_access_m=max_access_m,
+        )
+        if multimodal
+        else None
+    )
 
     # 1) Resolve the study area (always in WGS84 for osmnx / GTFS clipping),
     #    before creating anything: a wrong area fails without side effects.
@@ -436,6 +492,39 @@ def download_network(
     # name (with area_code alone) or the boundaries file's name.
     area_name = str(boundary["area_name"].iloc[0])
 
+    # Check the NAP key before downloading anything: otherwise a missing
+    # key only shows up after the OSM step, which can take minutes. An area
+    # with no Spanish province (outside Spain) has no NAP feeds: only
+    # gtfs_feeds are used, and no key is needed.
+    gtfs_error: str | None = None
+    use_nap = False
+    if nap_modes and _outside_spain(boundary):
+        api_key = None
+        if not feed_sources:
+            gtfs_error = f"ValueError: {_NO_PROVINCE_MESSAGE}"
+            warnings.warn(
+                f"Bus/train will be skipped. {_NO_PROVINCE_MESSAGE}",
+                UserWarning,
+                stacklevel=2,
+            )
+    elif nap_modes:
+        api_key = resolve_nap_api_key(api_key)
+        use_nap = api_key is not None
+        if api_key is None:
+            gtfs_error = f"ValueError: {missing_nap_key_message()}"
+            skipped_what = (
+                "The NAP will be skipped and only gtfs_feeds used."
+                if feed_sources
+                else "Bus/train will be skipped."
+            )
+            warnings.warn(
+                f"{skipped_what} {missing_nap_key_message()}",
+                UserWarning,
+                stacklevel=2,
+            )
+    # Missing bus/train is reported at the end, unless it was just now.
+    warned_gtfs = gtfs_error is not None
+
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     osm_results: dict[str, dict[str, Any]] = {}
@@ -446,7 +535,11 @@ def download_network(
     #    others, and the GTFS, are still written, and the failure is
     #    reported at the end and in the manifest.
     osm_failures: dict[str, OSMDownloadError] = {}
+    osm_info: dict[str, Any] = {}
     if osm_modes:
+        pbf_file = (
+            f"{_OSM_PBF_FOLDER}/{slugify(area_name)}.osm.pbf" if keep_osm_pbf else None
+        )
         osm_results.update(
             download_osm(
                 boundary,
@@ -454,11 +547,16 @@ def download_network(
                 output_crs=crs,
                 buffer_m=buffer_m,
                 connect_parts=connect_parts,
+                osm_source=osm_source,
+                pbf_output=None if pbf_file is None else output_dir / pbf_file,
+                source_info=osm_info,
                 overpass_url=overpass_url,
                 osm_timeout=osm_timeout,
                 failures=osm_failures,
             )
         )
+        if pbf_file is not None and (output_dir / pbf_file).exists():
+            osm_info["osm_pbf_file"] = pbf_file
         for exc in dict.fromkeys(osm_failures.values()):
             logger.warning("%s The other networks are still downloaded.", exc)
 
@@ -466,7 +564,7 @@ def download_network(
     gtfs_zips_dir = output_dir / "gtfs_zips"
     skipped_datasets: dict[str, str] = {}
     gtfs_report: list[dict[str, object]] = []
-    if nap_modes and (api_key is not None or feed_sources):
+    if nap_modes and (use_nap or feed_sources):
         # A failure here (NAP 404, corrupt feed, network outage) shouldn't
         # throw away the OSM layers already built: it's logged, noted in
         # the manifest, and whatever could be obtained is written anyway.
@@ -487,7 +585,7 @@ def download_network(
                 report=gtfs_report,
                 service_date=service_date,
                 feeds=gtfs_feeds,
-                use_nap=api_key is not None,
+                use_nap=use_nap,
             )
         except Exception as exc:  # noqa: BLE001 - logged and execution continues
             gtfs_error = f"{type(exc).__name__}: {exc}"
@@ -530,14 +628,16 @@ def download_network(
             "modes": list(modes),
             "buffer_m": buffer_m,
             "connect_parts": connect_parts,
+            **osm_info,
         },
         osm_modes=osm_modes,
         osm_failures=osm_failures,
         gtfs_requested=bool(nap_modes),
         gtfs_error=gtfs_error,
-        warn_no_gtfs=api_key is not None,
+        warn_no_gtfs=not warned_gtfs,
         feed_sources=feed_sources,
         skipped_datasets=skipped_datasets,
+        multimodal=multimodal_options,
     )
 
 
@@ -627,6 +727,8 @@ def build_network(
     gtfs_feeds: _gtfs.GTFSFeeds | None = None,
     *,
     source_dir: str | Path | None = None,
+    osm_pbf: str | Path | None = None,
+    pbf_modes: Sequence[str] = ("walking",),
     area_name: str | None = None,
     boundaries_path: str | Path | None = None,
     area_code: str | None = None,
@@ -635,11 +737,15 @@ def build_network(
     crs: str = "EPSG:4326",
     formats: str | Sequence[str] = "geojson",
     buffer_m: float = 0.0,
+    connect_parts: bool = True,
     gtfs_hour_band_size: int = 1,
     gtfs_hour_range: tuple[int, int] | None = None,
     gtfs_peak_periods: dict[str, tuple[int, int]] | None = None,
     gtfs_service_date: str | datetime.date | None = None,
     write_schedule: bool = False,
+    multimodal: bool = False,
+    parking_seconds: dict[str, float] | None = None,
+    max_access_m: float = 500.0,
 ) -> dict:
     """Build a study area's networks from files you already have.
 
@@ -676,21 +782,43 @@ def build_network(
         kept in ``gtfs_zips/`` (``keep_gtfs_zips=True``, the default) are
         used, each feed with its name. Without those zips its bus and train
         networks are not used, with a ``UserWarning``.
+    osm_pbf : str | Path, optional
+        An OpenStreetMap file (``.osm.pbf``) that holds the study area: a
+        Geofabrik extract (e.g. ``spain-latest.osm.pbf``), a file of your
+        own, or the ``osm_pbf/<area>.osm.pbf`` a download kept
+        (``keep_osm_pbf=True``). It is cropped to the area and the networks
+        of ``pbf_modes`` are built from it exactly as
+        :func:`download_network` builds them from Geofabrik. A mode given
+        here wins over the same mode in ``source_dir``; ``osm_networks``
+        wins over both.
+    pbf_modes : list[str]
+        With ``osm_pbf``: the street networks to build from it,
+        ``"walking"``, ``"bike"`` and/or ``"driving"``. Defaults to
+        ``("walking",)``.
     area_name, boundaries_path, area_code, province
         The study area, as in :func:`download_network`. Required: everything
         is clipped to it.
     output_dir : str | Path
         Folder to write to (not ``source_dir``). Created if it does not exist.
-    crs, formats, buffer_m, gtfs_hour_band_size, gtfs_hour_range, \
-gtfs_peak_periods, gtfs_service_date, write_schedule
-        As in :func:`download_network`.
+    crs, formats, buffer_m, connect_parts, gtfs_hour_band_size, \
+gtfs_hour_range, gtfs_peak_periods, gtfs_service_date, write_schedule
+        As in :func:`download_network` (``connect_parts`` only applies to the
+        networks of ``osm_pbf``).
+    multimodal, parking_seconds, max_access_m
+        The multimodal network, as in :func:`download_network`. It needs a
+        walking network (in ``osm_networks`` or ``source_dir``), GTFS feeds
+        (in ``gtfs_feeds`` or the ``gtfs_zips/`` of ``source_dir``) and
+        ``gtfs_service_date``; without them, ``ValueError`` before anything
+        is read.
 
     Returns
     -------
     dict
         The manifest, as :func:`download_network`'s, also saved as
         ``manifest.json``, with ``built_with`` ``"build_network"`` and the
-        sources used (``source_dir``, ``osm_networks``, ``gtfs_feeds``).
+        sources used (``source_dir``, ``osm_networks``, ``gtfs_feeds``;
+        with ``osm_pbf``, also ``osm_source`` ``"pbf"``, ``osm_pbf`` and
+        ``osm_data_date``, the date of its data if the file has one).
 
     Raises
     ------
@@ -698,10 +826,14 @@ gtfs_peak_periods, gtfs_service_date, write_schedule
         If no study area or no source is given, a mode is unknown or a GTFS
         feed is an address; before anything is read.
     FileNotFoundError
-        If a GTFS feed of ``gtfs_feeds`` does not exist; also before.
+        If a GTFS feed of ``gtfs_feeds`` or ``osm_pbf`` does not exist; also
+        before.
     OSMNetworkFileError
         If a street network can't be read, lacks the nodes its edges join or
         a geometry, or has no street in the study area.
+    OSMDownloadError
+        If ``osm_pbf`` can't be read or has no street of a mode of
+        ``pbf_modes`` in the study area.
     """
     from ._osm import _network_type
 
@@ -717,14 +849,26 @@ gtfs_peak_periods, gtfs_service_date, write_schedule
             "build_network needs the study area: area_name, area_code or "
             "boundaries_path. Everything is clipped to it."
         )
-    if not osm_networks and not gtfs_feeds and source_dir is None:
+    if not osm_networks and not gtfs_feeds and source_dir is None and osm_pbf is None:
         raise ValueError(
-            "Nothing to build from: give osm_networks, gtfs_feeds or source_dir."
+            "Nothing to build from: give osm_networks, osm_pbf, gtfs_feeds or "
+            "source_dir."
         )
     # Street networks: the user's, by canonical mode name.
     own_osm: dict[str, OSMSource] = {}
     for mode, own_source in (osm_networks or {}).items():
         own_osm[_network_type(mode)[1]] = own_source
+    # ... and those of osm_pbf, which must exist.
+    if isinstance(pbf_modes, str):
+        pbf_modes = [pbf_modes]
+    pbf_labels: list[str] = []
+    if osm_pbf is not None:
+        if not Path(osm_pbf).is_file():
+            raise FileNotFoundError(f"osm_pbf does not exist: {osm_pbf}")
+        for mode in pbf_modes:
+            label = _network_type(mode)[1]
+            if label not in own_osm and label not in pbf_labels:
+                pbf_labels.append(label)
     # GTFS feeds: local paths only (and they must exist).
     feed_sources = _gtfs.user_feed_sources(gtfs_feeds)
     addresses = [path for _, path in feed_sources if _gtfs._is_url(path)]
@@ -743,6 +887,19 @@ gtfs_peak_periods, gtfs_service_date, write_schedule
                 "output_dir must be another folder than source_dir: building "
                 "into it would overwrite the files it reads."
             )
+    multimodal_options = None
+    if multimodal:
+        street_modes = list(own_osm) + pbf_labels
+        if source is not None:
+            street_modes += _source_dir_osm_modes(source)
+        multimodal_options = _multimodal_options(
+            street_modes=street_modes,
+            transit_requested=bool(feed_sources)
+            or (source is not None and any((source / "gtfs_zips").glob("*.zip"))),
+            service_date=service_date,
+            parking_seconds=parking_seconds,
+            max_access_m=max_access_m,
+        )
 
     boundary = find_area(
         area_name,
@@ -752,13 +909,29 @@ gtfs_peak_periods, gtfs_service_date, write_schedule
         target_crs="EPSG:4326",
     )
 
-    # The street networks: source_dir's, then the user's (which win).
+    # The street networks: source_dir's, then osm_pbf's, then the user's
+    # (which win).
     osm_sources: dict[str, OSMSource] = {}
     if source is not None:
         for label in _source_dir_osm_modes(source):
             osm_sources[label] = source
+    for label in pbf_labels:
+        osm_sources.pop(label, None)
     osm_sources.update(own_osm)
     osm_results: dict[str, dict[str, Any]] = {}
+    pbf_info: dict[str, Any] = {}
+    if pbf_labels:
+        osm_results.update(
+            download_osm(
+                boundary,
+                modes=pbf_labels,
+                output_crs=crs,
+                buffer_m=buffer_m,
+                connect_parts=connect_parts,
+                osm_pbf=osm_pbf,
+                source_info=pbf_info,
+            )
+        )
     for label, osm_source in osm_sources.items():
         osm_results.update(
             load_osm_network(
@@ -829,8 +1002,10 @@ gtfs_peak_periods, gtfs_service_date, write_schedule
             "built_with": "build_network",
             "source_dir": None if source is None else str(source),
             "osm_networks": {
-                label: str(osm_source) for label, osm_source in osm_sources.items()
+                **{label: str(osm_pbf) for label in pbf_labels},
+                **{label: str(osm_source) for label, osm_source in osm_sources.items()},
             },
+            **pbf_info,
             "boundaries_path": None
             if boundaries_path is None
             else str(boundaries_path),
@@ -844,7 +1019,90 @@ gtfs_peak_periods, gtfs_service_date, write_schedule
         warn_no_gtfs=True,
         feed_sources=feed_sources,
         skipped_datasets=skipped_datasets,
+        multimodal=multimodal_options,
     )
+
+
+#: Why the NAP gives an area outside Spain no bus or train feeds.
+_NO_PROVINCE_MESSAGE = (
+    "The study area has no Spanish province, so the NAP has no bus or train "
+    "feeds for it: give them with gtfs_feeds={name: address}."
+)
+
+
+def _outside_spain(boundary: gpd.GeoDataFrame) -> bool:
+    """Tell whether :func:`find_area` gave the study area no Spanish province."""
+    if "prov_codes" not in boundary.columns:
+        return False  # not known: the NAP is asked, as before
+    value = boundary["prov_codes"].iloc[0]
+    return isinstance(value, (list, tuple)) and len(value) == 0
+
+
+#: Folder of the multimodal network in the output.
+_MULTIMODAL_FOLDER = "multimodal"
+#: Folder of the OpenStreetMap data kept with ``keep_osm_pbf``.
+_OSM_PBF_FOLDER = "osm_pbf"
+
+
+def _multimodal_options(**kwargs: Any) -> dict[str, Any]:
+    """Check the multimodal options before anything is processed."""
+    from . import _multimodal
+
+    parking = _multimodal.check_options(**kwargs)
+    return {"parking_seconds": parking, "max_access_m": float(kwargs["max_access_m"])}
+
+
+def _build_multimodal(
+    osm_results: dict[str, dict[str, Any]],
+    gtfs_results: dict[str, dict[str, Any]],
+    options: dict[str, Any],
+    *,
+    area_name: str,
+    peak_periods: dict[str, tuple[int, int]] | None,
+    hour_range: tuple[int, int] | None,
+    service_date: datetime.date | None,
+) -> tuple[Any, dict[str, Any]]:
+    """Build the multimodal network; return it (or None) and its manifest entry.
+
+    It is not built, with the reason, when the walking network could not be
+    obtained (a failed download). Without any bus or train layer (no feed
+    had trips in the area that day) it is built with the streets only.
+    """
+    from . import _multimodal
+
+    walking = osm_results.get("walking")
+    if walking is None or walking["edges"] is None or walking["edges"].empty:
+        return None, {
+            "written": False,
+            "reason": "there is no walking network (see failed_modes).",
+        }
+    network = _multimodal.build_multimodal_network(
+        osm_results,
+        gtfs_results,
+        peak_periods=peak_periods,
+        hour_range=hour_range,
+        parking_seconds=options["parking_seconds"],
+        max_access_m=options["max_access_m"],
+        meta={
+            "area": area_name,
+            "gtfs_service_date": None
+            if service_date is None
+            else service_date.isoformat(),
+        },
+    )
+    status: dict[str, Any] = {
+        "written": True,
+        "folder": _MULTIMODAL_FOLDER,
+        **network.summary,
+    }
+    if not any(network.summary["datasets"].values()):
+        warnings.warn(
+            "The multimodal network has no bus or train: no GTFS feed was "
+            "written (see gtfs_report). It holds the streets only.",
+            UserWarning,
+            stacklevel=4,
+        )
+    return network, status
 
 
 def _write_networks(
@@ -869,6 +1127,7 @@ def _write_networks(
     warn_no_gtfs: bool,
     feed_sources: list[tuple[str | None, str]],
     skipped_datasets: dict[str, str],
+    multimodal: dict[str, Any] | None = None,
 ) -> dict:
     """Write the networks in every format, with the report and the manifest.
 
@@ -878,8 +1137,10 @@ def _write_networks(
     per OSM mode; ``{"nodes", "edges", "schedule", "mode"}`` per GTFS
     dataset), ``boundary`` the study area as :func:`find_area` returns it
     and ``manifest_head`` the manifest entries that depend on how the data
-    was obtained. Returns the manifest, also saved as ``manifest.json``.
-    The warnings point at the caller of the public function.
+    was obtained. ``multimodal`` (``{"parking_seconds", "max_access_m"}``,
+    or None) also builds and writes the multimodal network. Returns the
+    manifest, also saved as ``manifest.json``. The warnings point at the
+    caller of the public function.
     """
     import pandas as pd
 
@@ -937,6 +1198,25 @@ def _write_networks(
                     f"{gtfs_mode}/{dataset}/schedule"
                 )
 
+    # The multimodal network, from the layers above: written with them.
+    multimodal_network = None
+    multimodal_status: dict[str, Any] | None = None
+    if multimodal is not None:
+        multimodal_network, multimodal_status = _build_multimodal(
+            osm_results,
+            gtfs_results,
+            multimodal,
+            area_name=area_name,
+            peak_periods=gtfs_peak_periods,
+            hour_range=gtfs_hour_range,
+            service_date=service_date,
+        )
+    if multimodal_network is not None:
+        layers["multimodal_nodes"] = multimodal_network.nodes
+        layers["multimodal_edges"] = multimodal_network.edges
+        layer_paths["multimodal_nodes"] = "multimodal/nodes"
+        layer_paths["multimodal_edges"] = "multimodal/edges"
+
     # What happened to every NAP dataset, next to the layers: the copy the
     # NAP client writes in gtfs_zips/ is gone unless keep_gtfs_zips=True.
     gtfs_report_rows = _gtfs_report_rows(gtfs_report)
@@ -972,6 +1252,14 @@ def _write_networks(
                     gtfs_out["edges"],
                     output_dir / relative,
                     edge_columns=gtfs_edge_columns.get(dataset),
+                )
+                files_here.append(relative)
+            if multimodal_network is not None:
+                relative = f"{_MULTIMODAL_FOLDER}/graph.json"
+                _multimodal_to_graph_json(
+                    multimodal_network.nodes,
+                    multimodal_network.edges,
+                    output_dir / relative,
                 )
                 files_here.append(relative)
             files_here.extend(
@@ -1030,6 +1318,17 @@ def _write_networks(
             )
         written_by_format[file_type] = files_here
         written.extend(files_here)
+
+    # The multimodal matrix is written whatever the formats: it is what the
+    # analyses read.
+    if multimodal_network is not None:
+        from . import _matrix
+
+        relative = f"{_MULTIMODAL_FOLDER}/{_matrix.MATRIX_FILE}"
+        _matrix.write_matrix(multimodal_network.matrix, output_dir / relative)
+        written.append(relative)
+        if "matrix" in written_by_format:
+            written_by_format["matrix"].append(relative)
 
     area_row = boundary.iloc[0]
     from . import __version__
@@ -1116,6 +1415,28 @@ def _write_networks(
                 f"{manifest['gtfs_service_date']} and were not written: "
                 + "; ".join(no_service)
                 + ".",
+                UserWarning,
+                stacklevel=3,
+            )
+    if multimodal_status is not None:
+        manifest["multimodal"] = multimodal_status
+        missing = multimodal_status.get("stops_without_access") or []
+        if missing:
+            limit = multimodal_status["max_access_m"]
+            warnings.warn(
+                f"{len(missing)} stop(s) of the multimodal network have no "
+                f"walking access: no walking node within {limit:g} m, so they "
+                "can't be boarded or left: "
+                + ", ".join(missing[:10])
+                + (" ..." if len(missing) > 10 else "")
+                + ". See manifest['multimodal']['stops_without_access'].",
+                UserWarning,
+                stacklevel=3,
+            )
+        if not multimodal_status.get("written"):
+            warnings.warn(
+                "The multimodal network was not written: "
+                f"{multimodal_status['reason']}",
                 UserWarning,
                 stacklevel=3,
             )
